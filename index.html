@@ -422,8 +422,12 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.69.0（2026-10-17 ライブラリのフィルタに採用歴ありを追加）
+// 夕食献立管理アプリ V2.70.0（2026-12-06 曜日入れ替え・ライブラリを登録歴のある献立に限定）
 // 変更履歴（Changelog）
+// V2.70.0:
+//  [BS-1] 週編集画面に「🔄 入れ替え」行を追加。swapAwDay()で編集中の曜日と指定曜日の献立を丸ごと入れ替える（保存するで確定。👍👎評価は曜日に紐づくため移動しない）
+//  [BS-2] getLibraryPresets()/getLibraryBase()を新設。ライブラリ（プリセット選択・全献立リスト・ランダム候補）を週の献立に登録歴のあるメニューだけにし、過去の献立にしか無いメニューは材料ごと自動追加。登録歴が1件も無いときは全プリセット。全献立リストの副菜・サラダも登録歴のあるものだけ表示
+//  [BS-3] V2.69.0の「📅 採用歴あり」フィルタは不要になったため削除
 // V2.69.0:
 //  [BR-1] 全献立リストとプリセット選択のフィルタに「📅 採用歴あり」を追加。週の献立に一度でも採用されたメニューだけに絞り込める（ラベル・検索と併用可）
 // V2.68.0:
@@ -615,7 +619,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.69.0';
+const APP_VERSION='V2.70.0';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -1092,7 +1096,38 @@ function savePresetEdits(){localStorage.setItem('menuApp_preset_edits',JSON.stri
 // ★A-2修正：プリセット編集(PRESET_EDITS)を反映した一覧を返す共通関数（追加・抽選・検索はここを経由する）
 function getMergedPresets(){return ALL_PRESETS.map(p=>PRESET_EDITS[p.menu]?Object.assign({},p,PRESET_EDITS[p.menu],{_orig:p.menu}):p);}
 // ★A-2修正：編集後の名称・編集前の名称どちらでも検索できるプリセット取得関数
-function findPreset(menuName){return getMergedPresets().find(p=>p.menu===menuName||p._orig===menuName)||null;}
+function findPreset(menuName){
+  const hit=p=>p.menu===menuName||p._orig===menuName;
+  // ★V2.70.0修正：過去の献立にしか無いメニュー（ライブラリに自動追加分）も探す
+  return getMergedPresets().find(hit)||getLibraryPresets().find(hit)||null;
+}
+// ★V2.70.0新設：ライブラリは「週の献立に登録歴のあるメニュー」だけで構成する（元データPRESET_DISHESは残し、表示・抽選時に絞り込む）
+// 過去の献立のメニュー名→最新の料理データ
+function getHistoryDishMap(){
+  const map=new Map(),wkOf=new Map();
+  Object.entries(DB.weeks||{}).forEach(([wk,wd])=>DAYS.forEach(d=>(wd.menus?.[d]?.dishes||[]).forEach(x=>{
+    if(!x||!x.menu)return;
+    if(!wkOf.has(x.menu)||wk>wkOf.get(x.menu)){map.set(x.menu,x);wkOf.set(x.menu,wk);}
+  })));
+  return map;
+}
+// 編集前のライブラリ一覧（登録歴のあるプリセット＋過去の献立にしか無いメニュー）。登録歴が1件も無いときは全プリセット
+function getLibraryBase(){
+  const hist=getHistoryDishMap();
+  if(!hist.size)return ALL_PRESETS;
+  const covered=new Set(),out=[];
+  ALL_PRESETS.forEach(p=>{
+    const ed=PRESET_EDITS[p.menu];
+    if(hist.has(p.menu)||(ed&&hist.has(ed.menu))){out.push(p);covered.add(p.menu);if(ed)covered.add(ed.menu);}
+  });
+  hist.forEach((dish,name)=>{
+    if(covered.has(name)||(dish.labels||[]).includes('汁物'))return;
+    out.push({menu:name,time:dish.time||'',note:dish.note||'',labels:[...(dish.labels||[])],
+      ingredients:(dish.ingredients||[]).map(i=>{const c={...i};delete c.adj;return c;}),_fromHistory:true});
+  });
+  return out;
+}
+function getLibraryPresets(){return getLibraryBase().map(p=>PRESET_EDITS[p.menu]?Object.assign({},p,PRESET_EDITS[p.menu],{_orig:p.menu}):p);}
 
 // ===================== STATE =====================
 const DAYS=['月','火','水','木','金','土','日'];
@@ -2056,7 +2091,8 @@ function renderAdminDayContent(){
     <div class="cooking-toggle">
       <button class="${isCook?'active':''}" onclick="setAwCooking(true)">調理あり</button>
       <button class="${!isCook?'active':''}" onclick="setAwCooking(false)">調理なし</button>
-    </div>`;
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px"><span style="font-size:12px;color:var(--gray);font-weight:700">🔄 入れ替え</span>${DAYS.filter(x=>x!==d).map(x=>`<button class="preset-cat-btn" style="font-size:12px;padding:4px 10px" onclick="swapAwDay('${x}')">${x}</button>`).join('')}</div>`;
 
   if(isCook){
     // ★V2.22.0新設：副菜・サラダと同じ見た目にするため、メイン料理にも見出し＋再抽選ボタンを付ける
@@ -2093,6 +2129,17 @@ function renderAdminDayContent(){
   document.getElementById('aw-day-content').innerHTML=html;
 }
 
+// ★V2.70.0新設：編集中の曜日と指定曜日の献立（調理あり/なし・主菜・副菜・サラダ）を丸ごと入れ替える。確定は「保存する」
+function swapAwDay(other){
+  const d=awDayState.day;
+  if(!other||other===d)return;
+  const blank=()=>({cooking:false,dishes:[],sides:[]});
+  const a=awDayState.days[d]||blank(),b=awDayState.days[other]||blank();
+  awDayState.days[d]=b;awDayState.days[other]=a;
+  awDayState.day=other;
+  renderAdminDayTabs();renderAdminDayContent();
+  showRatingToast(`🔄 ${d}⇔${other}を入れ替えました（保存するで確定）`);
+}
 function setAwCooking(v){
   const d=awDayState.day;
   if(!awDayState.days[d])awDayState.days[d]={cooking:false,dishes:[],sides:[]};
@@ -2281,23 +2328,14 @@ function updatePresetList(){
   const more=filtered.length>MAX?`<div class="preset-empty">他${filtered.length-MAX}件 → 絞り込んでください</div>`:'';
   el.innerHTML=items+more;
 }
-// ★V2.69.0新設：週の献立に一度でも採用されたメニュー名の集合（ライブラリの「採用歴あり」フィルタ用）
-function getUsedMenuSet(){
-  const set=new Set();
-  Object.values(DB.weeks).forEach(wd=>DAYS.forEach(d=>(wd.menus?.[d]?.dishes||[]).forEach(x=>{if(x.menu)set.add(x.menu);})));
-  return set;
-}
-let awUsedOnly=false;
-let allMenusUsedOnly=false;
 function filterPresets(query,activeLabels,excludeLabels){
   // ★A-2修正：検索・絞り込みもプリセット編集を反映した一覧を対象とする
-  const used=awUsedOnly?getUsedMenuSet():null;
-  return getMergedPresets().filter(d=>{
+  return getLibraryPresets().filter(d=>{
     const lbls=d.labels||[];
     const matchLabel=!activeLabels||!activeLabels.length||activeLabels.every(l=>lbls.includes(l));
     const matchExclude=!excludeLabels||!excludeLabels.length||excludeLabels.every(l=>!lbls.includes(l));
     const matchQ=!query||d.menu.includes(query)||(d.ingredients&&d.ingredients.some(i=>i.n&&i.n.includes(query)));
-    return matchLabel&&matchExclude&&matchQ&&(!awUsedOnly||used.has(d.menu));
+    return matchLabel&&matchExclude&&matchQ;
   });
 }
 // 段階的シングルセレクト：ラベルを追加（既選択なら以降を削除）
@@ -2372,8 +2410,7 @@ function buildLabelFilterHTML(){
   const nextArea=rows
     ? `<div style="display:flex;flex-direction:column;gap:6px;padding:8px 16px;border-bottom:1px solid var(--border);background:#fff;max-height:40vh;overflow-y:auto">${rows}</div>`
     : '';
-  const usedBtn=`<div style="padding:6px 16px;border-bottom:1px solid var(--border);background:#fff"><button class="preset-cat-btn${awUsedOnly?' active':''}" style="font-size:12px;padding:4px 10px" onclick="awUsedOnly=!awUsedOnly;updatePresetOverlayList()">📅 採用歴あり${awUsedOnly?' ×':''}</button></div>`;
-  return usedBtn+crumbs+nextArea;
+  return crumbs+nextArea;
 }
 function renderPresetOverlay(){
   const ov=document.getElementById('preset-overlay');
@@ -2438,6 +2475,7 @@ function addPresetDish(dishIdx,menuName){
   awDayState.days[d].dishes[dishIdx]=JSON.parse(JSON.stringify(dish));
   // 内部管理用キー(_orig)は週データへ保存しない
   delete awDayState.days[d].dishes[dishIdx]._orig;
+  delete awDayState.days[d].dishes[dishIdx]._fromHistory;
   if(prevTarget)awDayState.days[d].dishes[dishIdx].target=prevTarget;
   awPresetForDish=null;
   renderAdminDayContent();
@@ -2690,7 +2728,8 @@ function getRandomPreset(opts){
     });
   });
   // ★A-2修正：ランダム選定もプリセット編集を反映した一覧から抽選する
-  let pool=getMergedPresets();
+  // ★V2.70.0修正：ランダム候補もライブラリ（登録歴のあるメニュー）に限定
+  let pool=getLibraryPresets();
   if(requireLabels.length) pool=pool.filter(p=>requireLabels.every(l=>(p.labels||[]).includes(l)));
   if(excludeLabels.length) pool=pool.filter(p=>excludeLabels.every(l=>!(p.labels||[]).includes(l)));
   // ★V2.54.0修正：複数キーワードのOR一致に対応（「今週買える魚」自由入力での絞り込み用）
@@ -2729,7 +2768,7 @@ function getRandomPreset(opts){
   }
   // ★A-2修正：抽選結果は複製して内部管理用キー(_orig)を除去してから返す（週データへの混入防止）
   const picked=JSON.parse(JSON.stringify(pool[pickedIdx]));
-  delete picked._orig;
+  delete picked._orig;delete picked._fromHistory;
   return picked;
 }
 // ===================== ランダム生成設定（V2.49.0新設） =====================
@@ -3328,7 +3367,7 @@ function toggleAllMenuExcludeLabel(l){
 }
 function getAllMenusAvailableLabels(){
   const query=(document.getElementById('all-menus-search')?.value||'').trim();
-  const filtered=ALL_PRESETS.filter(p=>{
+  const filtered=getLibraryBase().filter(p=>{
     const lbls=p.labels||[];
     const matchLabel=!allMenusLabels.length||allMenusLabels.every(l=>lbls.includes(l));
     const matchExclude=!allMenusExcludeLabels.length||allMenusExcludeLabels.every(l=>!lbls.includes(l));
@@ -3385,8 +3424,10 @@ function renderAllMenus(){
     });
   });
 
+  // ★V2.70.0修正：副菜・サラダも登録歴のあるものだけ表示（登録歴が1件も無いときは全件）
   const usedSides=new Set();
   Object.values(DB.weeks).forEach(wd=>DAYS.forEach(d=>(wd.menus?.[d]?.sides||[]).forEach(x=>{if(x.name)usedSides.add(x.name);})));
+  const sideOk=name=>!usedSides.size||usedSides.has(name);
   // Label filter chips (main menu)
   const extraCats=['副菜','サラダ'];
   const mainCatBtns=['すべて',...extraCats].map(c=>`<button class="preset-cat-btn${allMenusCat===c?' active':''}" style="flex-shrink:0" onclick="allMenusCat='${jsArg(c)}';allMenusLabels=[];allMenusExcludeLabels=[];renderAllMenus()">${esc(c)}</button>`).join('');
@@ -3397,8 +3438,7 @@ function renderAllMenus(){
     catsEl.innerHTML=mainCatBtns;
     catsEl.style.display=inLabelMode?'none':'flex';
   }
-  const usedBtn=`<div style="margin-bottom:6px"><button class="preset-cat-btn${allMenusUsedOnly?' active':''}" style="font-size:12px;padding:4px 10px" onclick="allMenusUsedOnly=!allMenusUsedOnly;renderAllMenus()">📅 採用歴あり${allMenusUsedOnly?' ×':''}</button></div>`;
-  if(labelEl) labelEl.innerHTML=usedBtn+((!['副菜','サラダ'].includes(allMenusCat))?buildAllMenusLabelHTML():'');
+  if(labelEl) labelEl.innerHTML=(!['副菜','サラダ'].includes(allMenusCat))?buildAllMenusLabelHTML():'';
 
   // Genre sub-filter (副菜/サラダのみ)
   const genreEl=document.getElementById('all-menus-genres');
@@ -3414,12 +3454,12 @@ function renderAllMenus(){
 
   let listHtml='';
   if(allMenusCat==='すべて'||(!['副菜','サラダ'].includes(allMenusCat))){
-    let list=ALL_PRESETS.filter(p=>{
+    let list=getLibraryBase().filter(p=>{
       const lbls=p.labels||[];
       const matchLabel=!allMenusLabels.length||allMenusLabels.every(l=>lbls.includes(l));
       const matchExclude=!allMenusExcludeLabels.length||allMenusExcludeLabels.every(l=>!lbls.includes(l));
       const matchQ=!query||p.menu.includes(query)||(p.ingredients&&p.ingredients.some(i=>i.n&&i.n.includes(query)));
-      return matchLabel&&matchExclude&&matchQ&&(!allMenusUsedOnly||!!lastUsed[p.menu]);
+      return matchLabel&&matchExclude&&matchQ;
     });
     list=list.slice().sort((a,b)=>{
       const la=lastUsed[a.menu]||'';
@@ -3429,7 +3469,7 @@ function renderAllMenus(){
     });
     listHtml+=list.map(baseP=>{
       const p=PRESET_EDITS[baseP.menu]?{...baseP,...PRESET_EDITS[baseP.menu]}:baseP;
-      const lu=lastUsed[baseP.menu];
+      const lu=lastUsed[baseP.menu]||(PRESET_EDITS[baseP.menu]&&lastUsed[PRESET_EDITS[baseP.menu].menu]);
       const dateStr=lu?`📅 ${new Date(lu+'T00:00:00').getMonth()+1}/${new Date(lu+'T00:00:00').getDate()}選定`:'未選定';
       const rk='allmenus_'+baseP.menu;
       const r=ratings[rk]||{good:0,bad:0};
@@ -3461,7 +3501,7 @@ function renderAllMenus(){
   if((allMenusCat==='すべて'&&!allMenusLabels.length)||allMenusCat==='副菜'){
     const sidePool=(AEON_SIDES||[]).filter(s=>{
       const matchGenre=allMenusCat!=='副菜'||allMenusGenre==='すべて'||(s.labels||[]).includes(allMenusGenre);
-      return matchGenre&&(!query||s.name.includes(query))&&(!allMenusUsedOnly||usedSides.has(s.name));
+      return matchGenre&&(!query||s.name.includes(query))&&sideOk(s.name);
     });
     listHtml+=sidePool.map(s=>{
       const lu=getSideLastUsed(s.name);
@@ -3480,7 +3520,7 @@ function renderAllMenus(){
     }).join('');
   }
   if((allMenusCat==='すべて'&&!allMenusLabels.length)||allMenusCat==='サラダ'){
-    const saladPool=(AEON_SALADS||[]).filter(s=>(!query||s.name.includes(query))&&(!allMenusUsedOnly||usedSides.has(s.name)));
+    const saladPool=(AEON_SALADS||[]).filter(s=>(!query||s.name.includes(query))&&sideOk(s.name));
     listHtml+=saladPool.map(s=>{
       const lu=getSideLastUsed(s.name);
       const rt=getSideRatingTotal(s.name);
@@ -3501,7 +3541,7 @@ function renderAllMenus(){
 }
 let _presetEditTarget=null;
 function openPresetEdit(originalMenu){
-  const base=ALL_PRESETS.find(p=>p.menu===originalMenu);
+  const base=getLibraryBase().find(p=>p.menu===originalMenu)||ALL_PRESETS.find(p=>p.menu===originalMenu);
   if(!base)return;
   const current=PRESET_EDITS[originalMenu]?{...base,...PRESET_EDITS[originalMenu]}:JSON.parse(JSON.stringify(base));
   _presetEditTarget=originalMenu;
