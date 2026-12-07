@@ -23,6 +23,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - ブール値 → `bln_`
   - オブジェクト → `obj_`
 - 単位を伴う変数は単位を明記（例：`num_時間_秒`）
+- モジュール名は `Module**_名称` 形式とする（`**` は `01`〜`99` の2桁連番）
 
 ### 2.2 コメント規約
 
