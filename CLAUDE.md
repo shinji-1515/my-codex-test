@@ -72,11 +72,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - 部分修正・差分提示のみで終わらせない
 - そのままVBEに貼り付け可能な完全版モジュールを必ず提示する
-- モジュール冒頭に以下の定数を必ず含める：
-
-```vba
-Private Const DB_TEMPLATE_DEFAULT As String = "\\CAMCORE1\from 技術課\青木\04_工具購入マクロ\工具データベース.xlsm"
-```
 
 ## 3. 開発ワークフロー
 
