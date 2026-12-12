@@ -422,8 +422,12 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.72.0（2026-12-13 調理時間の初期値を全曜日30分に統一）
+// 夕食献立管理アプリ V2.73.0（2026-12-13 menuapp-recent.jsonに副菜・サラダを追加）
 // 変更履歴（Changelog）
+// V2.73.0:
+//  [BV-1] menuapp-recent.json の各週に sides を追加。曜日ごとに [{type:'副菜'|'サラダ',name:料理名}] の配列（名前のある品のみ、調理する日のみ）
+//  [BV-2] 既存の days（主菜の記録）と menuapp-data.json の形は変更なし。20KB超過時に材料を絞る処理でも sides は残す
+//  [BV-3] recent は保存のたびに全データから作り直すため、サイトで一度保存すれば直近6週の過去分にも副菜・サラダが載る
 // V2.72.0:
 //  [BU-1] 週編集画面の初期の枠（DAY_DEFAULTS）の調理時間を、月・火・水（父・兄／母）・金の全品で30分に統一（旧：月25分、火25分、水15分＋10分、金20分）
 //  [BU-2] 調理ルール画面に「調理時間：各曜日30分以内」の行を追加
@@ -627,7 +631,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.72.0';
+const APP_VERSION='V2.73.0';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -4039,9 +4043,10 @@ function _buildRecentSummary(db,weekCount,maxIngs){
   const keys=Object.keys(weeks).sort((a,b)=>a<b?1:-1).slice(0,weekCount);
   return {
     generatedAt:new Date().toISOString(),
-    note:`直近${keys.length}週分の献立サマリー（週キーは月曜日の日付、新しい順）。分量・買い物情報は含まない`,
+    note:`直近${keys.length}週分の献立サマリー（週キーは月曜日の日付、新しい順）。days=主菜、sides=副菜・サラダ（料理名のみ）。分量・買い物情報は含まない`,
     weeks:keys.map(k=>{
       const days={};
+      const sides={};
       DAYS.forEach(d=>{
         const day=weeks[k].menus?.[d];
         if(!day||!day.cooking)return;
@@ -4054,8 +4059,11 @@ function _buildRecentSummary(db,weekCount,maxIngs){
           return o;
         });
         if(list.length)days[d]=list;
+        // ★V2.73.0新設：副菜・サラダ（料理名のみ）を曜日ごとに載せる
+        const sl=(day.sides||[]).filter(x=>x&&x.name&&x.name.trim()).map(x=>({type:x.type==='サラダ'?'サラダ':'副菜',name:x.name.trim()}));
+        if(sl.length)sides[d]=sl;
       });
-      return {week:k,days};
+      return {week:k,days,sides};
     })
   };
 }
