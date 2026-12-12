@@ -422,8 +422,12 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.71.0（2026-12-13 月曜を魚・水曜を肉メイン＋母レトルト魚に入れ替え）
+// 夕食献立管理アプリ V2.72.0（2026-12-13 調理時間の初期値を全曜日30分に統一）
 // 変更履歴（Changelog）
+// V2.72.0:
+//  [BU-1] 週編集画面の初期の枠（DAY_DEFAULTS）の調理時間を、月・火・水（父・兄／母）・金の全品で30分に統一（旧：月25分、火25分、水15分＋10分、金20分）
+//  [BU-2] 調理ルール画面に「調理時間：各曜日30分以内」の行を追加
+//  [BU-3] 保存済みの週の献立の調理時間は書き換えない（新しく作る週から30分の初期値になる）
 // V2.71.0:
 //  [BT-1] 曜日の割り当てを変更。月曜＝魚料理（3人分・25分・届いた当日に調理）、水曜＝肉メイン（父・兄2人分・15分）＋母はレトルト魚料理（1人分・10分）。ランダム生成設定の初期値・週編集の初期枠・一括/当日ランダムの対象者・調理ルール画面・取り込み画面の記入例を合わせて変更
 //  [BT-2] getDayLabelRules()と一括/当日ランダムの対象者（getRuleTarget()新設、品数で判定）を曜日名に依存しない形に変更。「今週買える魚」の絞り込みは「魚」必須の主菜・2品目すべてに適用し、2品目（subRequire）は設定がある曜日で抽選。ランダム生成設定画面の2品目欄は水曜（と、旧設定が残る月曜）に表示
@@ -623,7 +627,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.71.0';
+const APP_VERSION='V2.72.0';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -1896,6 +1900,7 @@ function renderInfo(){
     <div class="info-row"><span class="info-key">包丁・火</span><span class="info-val"><span class="info-badge green">OK</span> 使用可能</span></div>
     <div class="info-row"><span class="info-key">作り置き</span><span class="info-val"><span class="info-badge green">OK</span> 事前調理可能</span></div>
     <div class="info-row"><span class="info-key">揚げ物</span><span class="info-val"><span class="info-badge green">OK</span> 揚げる調理も可能</span></div>
+    <div class="info-row"><span class="info-key">調理時間</span><span class="info-val">各曜日30分以内</span></div>
     <div class="info-row"><span class="info-key">サラダ</span><span class="info-val">基本なし（副菜はレトルト品）<br><span style="font-size:12px;color:var(--gray)">※付ける日は献立に記載します（日持ちする丸ごとの野菜を使用）</span></span></div>
   </div>
   <div class="info-section">
@@ -1985,7 +1990,8 @@ function renderAdminWeek(){
     }
     document.getElementById('aw-start-date').value=initDate;
     awDayState.days={};
-    const DAY_DEFAULTS={'月':[{target:'3人分',menu:'',time:'25分',ingredients:[]}],'火':[{target:'3人分',menu:'',time:'25分',ingredients:[]}],'水':[{target:'父・兄（2人分）',menu:'',time:'15分',ingredients:[]},{target:'母（1人分）',menu:'',time:'10分',ingredients:[]}],'金':[{target:'3人分',menu:'',time:'20分',ingredients:[]}]};
+    // ★V2.72.0修正：調理時間の初期値を全曜日・全品30分に統一
+    const DAY_DEFAULTS={'月':[{target:'3人分',menu:'',time:'30分',ingredients:[]}],'火':[{target:'3人分',menu:'',time:'30分',ingredients:[]}],'水':[{target:'父・兄（2人分）',menu:'',time:'30分',ingredients:[]},{target:'母（1人分）',menu:'',time:'30分',ingredients:[]}],'金':[{target:'3人分',menu:'',time:'30分',ingredients:[]}]};
     DAYS.forEach((d,i)=>{
       const hasCook=['月','火','水','金'].includes(d);
       const defDishes=DAY_DEFAULTS[d]?JSON.parse(JSON.stringify(DAY_DEFAULTS[d])):[{target:'',menu:'',time:'',ingredients:[]}];
