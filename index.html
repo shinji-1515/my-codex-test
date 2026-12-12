@@ -422,8 +422,12 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.70.0（2026-12-06 曜日入れ替え・ライブラリを登録歴のある献立に限定）
+// 夕食献立管理アプリ V2.71.0（2026-12-13 月曜を魚・水曜を肉メイン＋母レトルト魚に入れ替え）
 // 変更履歴（Changelog）
+// V2.71.0:
+//  [BT-1] 曜日の割り当てを変更。月曜＝魚料理（3人分・25分・届いた当日に調理）、水曜＝肉メイン（父・兄2人分・15分）＋母はレトルト魚料理（1人分・10分）。ランダム生成設定の初期値・週編集の初期枠・一括/当日ランダムの対象者・調理ルール画面・取り込み画面の記入例を合わせて変更
+//  [BT-2] getDayLabelRules()と一括/当日ランダムの対象者（getRuleTarget()新設、品数で判定）を曜日名に依存しない形に変更。「今週買える魚」の絞り込みは「魚」必須の主菜・2品目すべてに適用し、2品目（subRequire）は設定がある曜日で抽選。ランダム生成設定画面の2品目欄は水曜（と、旧設定が残る月曜）に表示
+//  [BT-3] 端末に保存済みのランダム生成設定が旧初期値（月＝肉メイン＋母魚レトルト、水＝魚）のままなら、読み込み時に1回だけ新しい割り当てへ自動移行（手で変えた設定はそのまま）。調理ルール画面のサラダ欄を「基本なし（付ける日は日持ちする丸ごと野菜で）」に変更
 // V2.70.0:
 //  [BS-1] 週編集画面に「🔄 入れ替え」行を追加。swapAwDay()で編集中の曜日と指定曜日の献立を丸ごと入れ替える（保存するで確定。👍👎評価は曜日に紐づくため移動しない）
 //  [BS-2] getLibraryPresets()/getLibraryBase()を新設。ライブラリ（プリセット選択・全献立リスト・ランダム候補）を週の献立に登録歴のあるメニューだけにし、過去の献立にしか無いメニューは材料ごと自動追加。登録歴が1件も無いときは全プリセット。全献立リストの副菜・サラダも登録歴のあるものだけ表示
@@ -619,7 +623,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.70.0';
+const APP_VERSION='V2.71.0';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -1361,7 +1365,8 @@ function renderRandomSettingsContent(){
       }else{
         body+=chipRow(d,'mainRequire','必須ラベル（メイン）');
         body+=chipRow(d,'mainExclude','除外ラベル（メイン）');
-        if(d==='月')body+=chipRow(d,'subRequire','必須ラベル（サブ：父・兄用の2品目）');
+        // ★V2.71.0修正：2品目（母用レトルト魚）は水曜。旧設定で月曜に2品目が残っている場合も表示して外せるようにする
+        if(d==='水'||(ds.subRequire&&ds.subRequire.length))body+=chipRow(d,'subRequire','必須ラベル（2品目：母用。空なら1品のみ）');
       }
     }
     return `<div class="admin-card" style="margin-top:16px">
@@ -1891,13 +1896,13 @@ function renderInfo(){
     <div class="info-row"><span class="info-key">包丁・火</span><span class="info-val"><span class="info-badge green">OK</span> 使用可能</span></div>
     <div class="info-row"><span class="info-key">作り置き</span><span class="info-val"><span class="info-badge green">OK</span> 事前調理可能</span></div>
     <div class="info-row"><span class="info-key">揚げ物</span><span class="info-val"><span class="info-badge green">OK</span> 揚げる調理も可能</span></div>
-    <div class="info-row"><span class="info-key">サラダ</span><span class="info-val">不要（副菜はレトルト品）</span></div>
+    <div class="info-row"><span class="info-key">サラダ</span><span class="info-val">基本なし（副菜はレトルト品）<br><span style="font-size:12px;color:var(--gray)">※付ける日は献立に記載します（日持ちする丸ごとの野菜を使用）</span></span></div>
   </div>
   <div class="info-section">
     <div class="info-sec-header">📅 曜日別メニュー</div>
-    <div class="info-row"><span class="info-key">月曜日</span><span class="info-val">肉メイン（父・兄 2人分）＋レトルト魚料理（母 1人分）</span></div>
+    <div class="info-row"><span class="info-key">月曜日</span><span class="info-val">魚料理（届いた当日に調理）</span></div>
     <div class="info-row"><span class="info-key">火曜日</span><span class="info-val">エビ料理</span></div>
-    <div class="info-row"><span class="info-key">水曜日</span><span class="info-val">魚料理</span></div>
+    <div class="info-row"><span class="info-key">水曜日</span><span class="info-val">肉メイン（父・兄 2人分）＋レトルト魚料理（母 1人分）</span></div>
     <div class="info-row"><span class="info-key">木曜日</span><span class="info-val">調理なし</span></div>
     <div class="info-row"><span class="info-key">金曜日</span><span class="info-val">残り食材活用<br><span style="font-size:12px;color:var(--gray)">※金曜日に残りの野菜があれば使用してください</span></span></div>
     <div class="info-row"><span class="info-key">土曜日</span><span class="info-val">調理なし</span></div>
@@ -1980,7 +1985,7 @@ function renderAdminWeek(){
     }
     document.getElementById('aw-start-date').value=initDate;
     awDayState.days={};
-    const DAY_DEFAULTS={'月':[{target:'父・兄（2人分）',menu:'',time:'25分',ingredients:[]},{target:'母（1人分）',menu:'',time:'10分',ingredients:[]}],'火':[{target:'3人分',menu:'',time:'25分',ingredients:[]}],'水':[{target:'3人分',menu:'',time:'15分',ingredients:[]}],'金':[{target:'3人分',menu:'',time:'20分',ingredients:[]}]};
+    const DAY_DEFAULTS={'月':[{target:'3人分',menu:'',time:'25分',ingredients:[]}],'火':[{target:'3人分',menu:'',time:'25分',ingredients:[]}],'水':[{target:'父・兄（2人分）',menu:'',time:'15分',ingredients:[]},{target:'母（1人分）',menu:'',time:'10分',ingredients:[]}],'金':[{target:'3人分',menu:'',time:'20分',ingredients:[]}]};
     DAYS.forEach((d,i)=>{
       const hasCook=['月','火','水','金'].includes(d);
       const defDishes=DAY_DEFAULTS[d]?JSON.parse(JSON.stringify(DAY_DEFAULTS[d])):[{target:'',menu:'',time:'',ingredients:[]}];
@@ -2773,24 +2778,52 @@ function getRandomPreset(opts){
 }
 // ===================== ランダム生成設定（V2.49.0新設） =====================
 // 曜日ごとのメイン・副菜/サラダの選定条件をGUIで編集できるようlocalStorageで管理する
+// ★V2.71.0修正：月曜＝魚料理（3人分）、水曜＝肉メイン（父・兄）＋母はレトルト魚料理（2品目）に入れ替え
 function getDefaultRandomSettings(){
   return {
-    '月':{enabled:true, mainRequire:['肉メイン'], mainExclude:['レトルト完成品'], subRequire:['魚','レトルト完成品']},
+    '月':{enabled:true, mainRequire:['魚'], mainExclude:['レトルト完成品']},
     '火':{enabled:true, mainRequire:['海老'], mainExclude:['レトルト完成品']},
-    '水':{enabled:true, mainRequire:['魚'], mainExclude:['レトルト完成品']},
+    '水':{enabled:true, mainRequire:['肉メイン'], mainExclude:['レトルト完成品'], subRequire:['魚','レトルト完成品']},
     '金':{enabled:true, mainExclude:['魚','海老','レトルト完成品']}
   };
+}
+// ★V2.71.0新設：V2.70.0までの初期値（月＝肉メイン＋母魚レトルト、水＝魚）。保存済み設定がこれと同じなら新しい割り当てへ移行する
+const RS_OLD_DEFAULT_MON={enabled:true, mainRequire:['肉メイン'], mainExclude:['レトルト完成品'], subRequire:['魚','レトルト完成品']};
+const RS_OLD_DEFAULT_WED={enabled:true, mainRequire:['魚'], mainExclude:['レトルト完成品']};
+function rsSameDay(a,b){
+  if(!a||!b)return false;
+  const norm=x=>JSON.stringify({e:x.enabled!==false,r:(x.mainRequire||[]).slice().sort(),x:(x.mainExclude||[]).slice().sort(),s:(x.subRequire||[]).slice().sort()});
+  return norm(a)===norm(b);
+}
+// ★V2.71.0新設：旧初期値のままの月・水だけを新しい割り当てに置き換える（手で変えた設定は変更しない）。移行したらtrueを返す
+function migrateRandomSettingsDaySwap(s){
+  if(!s||s._daySwap20261213)return false;
+  if(!rsSameDay(s['月'],RS_OLD_DEFAULT_MON)||!rsSameDay(s['水'],RS_OLD_DEFAULT_WED))return false;
+  const def=getDefaultRandomSettings();
+  s['月']=def['月'];
+  s['水']=def['水'];
+  s._daySwap20261213=true;
+  return true;
 }
 function getRandomSettings(){
   try{
     const raw=localStorage.getItem('menuApp_randomSettings');
     if(!raw)return getDefaultRandomSettings();
-    return Object.assign({},getDefaultRandomSettings(),JSON.parse(raw));
+    const s=Object.assign({},getDefaultRandomSettings(),JSON.parse(raw));
+    // ★V2.71.0追加：旧初期値のままなら新割り当てへ移行して端末に保存（Gistへは次回の保存時に反映）
+    if(migrateRandomSettingsDaySwap(s))localStorage.setItem('menuApp_randomSettings',JSON.stringify(s));
+    return s;
   }catch(e){return getDefaultRandomSettings();}
 }
 function saveRandomSettings(s){
+  s._daySwap20261213=true; // ★V2.71.0追加：画面で保存した設定は移行済みとして扱い、以後自動で書き換えない
   localStorage.setItem('menuApp_randomSettings',JSON.stringify(s));
   pushMenuToGist();
+}
+// ★V2.71.0新設：対象者は曜日名ではなくルールの品数で決める（2品＝父・兄＋母、1品＝3人分）。設定が移行されなかった端末でも対象者がずれないようにする
+function getRuleTarget(ruleCount,itemIdx){
+  if(ruleCount>=2)return itemIdx===0?'父・兄（2人分）':'母（1人分）';
+  return '3人分';
 }
 // 曜日ごとのラベルルール定義（ランダム生成設定を反映）
 // 各エントリ: {requireLabels:[], excludeLabels:[], ingKeywords:string[]}
@@ -2806,9 +2839,10 @@ function getDayLabelRules(d, weekEpoch){
     return [{requireLabels:[friLabel], excludeLabels:ds.mainExclude||[]}];
   }
   const mainRule={requireLabels:ds.mainRequire||[], excludeLabels:ds.mainExclude||[]};
-  if(d==='水'&&fishKeywords.length&&(ds.mainRequire||[]).includes('魚')) mainRule.ingKeywords=fishKeywords;
+  // ★V2.71.0修正：曜日名ではなく設定で判定（「魚」必須の主菜なら「今週買える魚」で絞り込む／2品目は設定がある曜日で抽選）
+  if(fishKeywords.length&&(ds.mainRequire||[]).includes('魚')) mainRule.ingKeywords=fishKeywords;
   const rules=[mainRule];
-  if(d==='月'&&ds.subRequire&&ds.subRequire.length){
+  if(ds.subRequire&&ds.subRequire.length){
     const subRule={requireLabels:ds.subRequire};
     if(fishKeywords.length&&ds.subRequire.includes('魚')) subRule.ingKeywords=fishKeywords;
     rules.push(subRule);
@@ -2860,8 +2894,9 @@ function pickRandom(dishIdx){
   if(!result)result=getRandomPreset({});
   if(!result){alert('条件に合うメニューが見つかりません');return;}
   addPresetDish(dishIdx,result.menu);
-  // 水曜日は対象者を3人分に固定
-  if(d==='水'){
+  // 月曜日（魚料理）は対象者を3人分に固定（★V2.71.0修正：水曜から月曜へ）
+  // ★V2.71.0追加：旧割り当てで2品ある過去週の母の分は書き換えない（1品だけの日の1品目のみ）
+  if(d==='月'&&dishIdx===0&&(awDayState.days[d]?.dishes||[]).length===1){
     const dish=awDayState.days[d]?.dishes?.[dishIdx];
     if(dish)dish.target='3人分';
   }
@@ -2924,7 +2959,7 @@ function openWeekImportOverlay(){
     </div>
     <div style="padding:16px;overflow-y:auto;flex:1">
       <p style="font-size:13px;color:var(--gray);margin-bottom:8px">Coworkの出力（【月曜日】〜【金曜日】の部分）をそのまま貼り付けてください。【買い物リスト】以降は無視されます。取り込んだ曜日の献立は上書きされます。</p>
-      <textarea id="week-import-input" class="form-input" style="min-height:300px;resize:vertical" placeholder="【月曜日】&#10;料理名: ○○（父・兄 2人分）&#10;材料:&#10;豚こま肉:200g&#10;副菜: ○○"></textarea>
+      <textarea id="week-import-input" class="form-input" style="min-height:300px;resize:vertical" placeholder="【月曜日】&#10;料理名: ○○（3人分）&#10;材料:&#10;さば切り身:3切&#10;副菜: ○○"></textarea>
       <button onclick="confirmWeekImport()" style="width:100%;margin-top:12px;background:var(--navy);color:#fff;border:none;border-radius:var(--r);padding:14px;font-size:15px;font-weight:700;cursor:pointer">この内容で取り込む</button>
     </div>`;
 }
@@ -3077,8 +3112,7 @@ function rerandomizeMainDishesForDay(d){
   if(!awDayState.days[d])awDayState.days[d]={cooking:true,dishes:[],sides:[]};
   const weekStart=document.getElementById('aw-start-date').value;
   const weekEpoch=weekStart?Math.floor(new Date(weekStart+'T00:00:00').getTime()/(7*24*3600*1000)):0;
-  const dayTargets={'月':['父・兄（2人分）','母（1人分）'],'火':['3人分'],'水':['3人分'],'金':['3人分']};
-  const allCookDays=['月','火','水','金'];
+    const allCookDays=['月','火','水','金'];
   const weekUsedIngs=new Set();
   const weekUsedProteins=new Set();
   const weekUsedFlavors=new Set();
@@ -3138,7 +3172,7 @@ function rerandomizeMainDishesForDay(d){
       if(rFam)weekUsedFlavors.add(rFam);
       if(itemIdx===0)prevDayMethod=getCookMethod(r.menu);
       const dish=JSON.parse(JSON.stringify(r));
-      dish.target=(dayTargets[d]&&dayTargets[d][itemIdx])||'3人分';
+      dish.target=getRuleTarget(dayRules.length,itemIdx);
       newDishes.push(dish);
     }
   });
@@ -3153,8 +3187,7 @@ function randomizeDays(cookDays){
     if(!awDayState.days['木'])awDayState.days['木']={cooking:false,dishes:[],sides:[]};
     awDayState.days['木'].cooking=false;
   }
-  const dayTargets={'月':['父・兄（2人分）','母（1人分）'],'火':['3人分'],'水':['3人分'],'金':['3人分']};
-  const weekStart=document.getElementById('aw-start-date').value;
+    const weekStart=document.getElementById('aw-start-date').value;
   const weekEpoch=weekStart?Math.floor(new Date(weekStart+'T00:00:00').getTime()/(7*24*3600*1000)):0;
   const weekUsedIngs=new Set(); // 週内で使用済みの主要食材
   const weekUsedProteins=new Set(); // 週内で使用済みの主食材ラベル（豚/牛/鶏/魚/海老）
@@ -3202,7 +3235,7 @@ function randomizeDays(cookDays){
       const reqLabels=rule.requireLabels||[];
       const excLabels=rule.excludeLabels||[];
       const ingKeywords=rule.ingKeywords||[];
-      // ラベルで魚・海老等が指定必須の曜日（火=海老/水=魚/月サブ=魚）は重複チェック対象外
+      // ラベルで魚・海老等が指定必須の曜日（火=海老/月=魚/水サブ=魚）は重複チェック対象外
       const skipProteinCheck=reqLabels.some(l=>PROTEIN_LABELS.includes(l));
       // 週内食材重複・連続調理法を避けるため最大5回リトライ
       let r=null;
@@ -3226,7 +3259,7 @@ function randomizeDays(cookDays){
         if(rFam)weekUsedFlavors.add(rFam);
         if(itemIdx===0)prevDayMethod=getCookMethod(r.menu);
         const dish=JSON.parse(JSON.stringify(r));
-        dish.target=(dayTargets[d]&&dayTargets[d][itemIdx])||'3人分';
+        dish.target=getRuleTarget(dayRules.length,itemIdx);
         newDishes.push(dish);
       }
     });
