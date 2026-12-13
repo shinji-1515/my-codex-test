@@ -422,8 +422,15 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.73.0（2026-12-13 menuapp-recent.jsonに副菜・サラダを追加）
+// 夕食献立管理アプリ V2.74.0（2026-12-13 menuapp-recent.jsonに今週以降の買い物リストと手配チェックの状態を追加）
 // 変更履歴（Changelog）
+// V2.74.0:
+//  [BW-1] menuapp-recent.json に shopWeeks を追加。今週（月曜始まり）以降の各週について、買い物リストの各品を {name,category,amount,days,status} で載せる。status は手配チェックの状態（'在庫あり'|'手配済み'|'未設定'）
+//  [BW-2] 手配チェックはタップのたびにGistへ保存され、その時に recent も作り直されるため、入力直後の状態を外部（かご入れ役）が小さいファイルで読める
+//  [BW-3] 既存の weeks（days・sides）と menuapp-data.json の形は変更なし。20KB超過時の削減でも shopWeeks は残す
+//  [BW-4] shopWeeks は今日以降に使う品だけ・最大2週分。各品に kind（材料／副菜・サラダ／材料未登録の献立名）を付ける。買い物リストは画面と同じく献立から作り直す
+//  [BW-5] 手配チェックの保存を1.5秒まとめてから順番にGistへ送るよう変更（連続タップで古い状態が後から届くのを防止）。保存できなかった時は理由を表示
+//  [BW-6] 手配チェックの「リセット」もGistへ保存するよう修正（以前は端末内だけ消え、次の同期で元に戻っていた）
 // V2.73.0:
 //  [BV-1] menuapp-recent.json の各週に sides を追加。曜日ごとに [{type:'副菜'|'サラダ',name:料理名}] の配列（名前のある品のみ、調理する日のみ）
 //  [BV-2] 既存の days（主菜の記録）と menuapp-data.json の形は変更なし。20KB超過時に材料を絞る処理でも sides は残す
@@ -631,7 +638,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.73.0';
+const APP_VERSION='V2.74.0';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -1795,7 +1802,13 @@ function goShopAdmin(weekKey){
 function getShopChecks(weekKey){
   try{return JSON.parse(localStorage.getItem('shop_'+weekKey)||'{}')}catch(e){return{}}
 }
-function saveShopChecks(weekKey,checks){localStorage.setItem('shop_'+weekKey,JSON.stringify(checks));pushMenuToGist();}
+// ★V2.74.0修正：連続タップをまとめ（1.5秒）、Gistへの送信を1件ずつ順番に行う。送信時に最新の手配チェックを読み直す
+let _shopPushTimer=null,_shopPushChain=Promise.resolve();
+function saveShopChecks(weekKey,checks){
+  localStorage.setItem('shop_'+weekKey,JSON.stringify(checks));
+  clearTimeout(_shopPushTimer);
+  _shopPushTimer=setTimeout(()=>{_shopPushChain=_shopPushChain.then(()=>pushMenuToGist(true)).catch(()=>{});},1500);
+}
 // 3-state: null/false → 'arranged' → 'stocked' → null
 function shopNextState(cur){
   if(!cur)return 'arranged';
@@ -2075,7 +2088,8 @@ function saveShopChecklist(){
 }
 function resetShopFromAdmin(){
   const k=state.editingWeekKey;
-  if(k){localStorage.removeItem('shop_'+k);renderAdminShopChecklist();renderWeekContent();}
+  // ★V2.74.0修正：リセットもGistへ保存する（空のチェックとして送る）
+  if(k){saveShopChecks(k,{});localStorage.removeItem('shop_'+k);renderAdminShopChecklist();renderWeekContent();}
 }
 
 function renderAdminDayTabs(){
@@ -4027,23 +4041,61 @@ function getRecentProtein(dish){
   return 'なし';
 }
 // 20KBを超える場合は、材料を1品8件までに絞り、それでも超えれば古い週から削る
-function buildRecentSummary(db){
+function buildRecentSummary(db,shopChecks){
   const LIMIT=20000;
   const bytes=o=>new TextEncoder().encode(JSON.stringify(o)).length;
-  let s=_buildRecentSummary(db,6,null);
+  // ★V2.74.0：今週以降の買い物リストと手配チェックの状態（削減対象外）
+  const shopWeeks=buildRecentShopWeeks(db,shopChecks||{});
+  const withShop=o=>{o.shopWeeks=shopWeeks;return o;};
+  let s=withShop(_buildRecentSummary(db,6,null));
   if(bytes(s)<=LIMIT)return s;
   for(let w=6;w>=1;w--){
-    s=_buildRecentSummary(db,w,8);
+    s=withShop(_buildRecentSummary(db,w,8));
     if(bytes(s)<=LIMIT)return s;
   }
   return s;
+}
+// ★V2.74.0新設：今日以降に使う品の買い物リストに手配チェックの状態を付けて返す（今週・来週の最大2週分）
+// kind: ingredient=材料、side=副菜・サラダ（商品名）、menu=材料未登録の献立名（そのまま買う品ではない）
+function buildRecentShopWeeks(db,shopChecks){
+  const weeks=(db&&db.weeks)||{};
+  const today=new Date();today.setHours(0,0,0,0);
+  const mon=new Date(today);mon.setDate(mon.getDate()-((mon.getDay()+6)%7));
+  const pad=n=>String(n).padStart(2,'0');
+  const curMon=`${mon.getFullYear()}-${pad(mon.getMonth()+1)}-${pad(mon.getDate())}`;
+  const STATUS={stocked:'在庫あり',arranged:'手配済み'};
+  const out=[];
+  Object.keys(weeks).filter(k=>k>=curMon).sort().forEach(k=>{
+    if(out.length>=2)return;
+    const w=weeks[k]||{};
+    const menus=w.menus||{};
+    const shopping=w.menus?buildShoppingList(menus):(w.shopping||[]);
+    const checks=(shopChecks&&shopChecks[k])||{};
+    const sideNames=new Set(),menuOnly=new Set();
+    DAYS.forEach(d=>{
+      const day=menus[d];
+      if(!day||!day.cooking)return;
+      (day.sides||[]).forEach(x=>{if(x&&x.name&&x.name.trim())sideNames.add(x.name);});
+      (day.dishes||[]).forEach(x=>{if(x.menu&&x.menu.trim()&&!(x.ingredients||[]).some(i=>i.n&&i.n.trim()))menuOnly.add(x.menu.trim());});
+    });
+    const start=new Date(k+'T00:00:00');
+    const usedFromToday=days=>(days||[]).some(d=>{const dt=new Date(start);dt.setDate(dt.getDate()+DAYS.indexOf(d));return dt>=today;});
+    const items=[];
+    shopping.forEach(cat=>(cat.items||[]).forEach(it=>{
+      if(!usedFromToday(it.days))return;
+      const kind=sideNames.has(it.id)?'side':(menuOnly.has(it.id)?'menu':'ingredient');
+      items.push({name:it.name,kind,category:cat.category,amount:it.detail||'',days:it.days||[],status:STATUS[checks[it.id]]||'未設定'});
+    }));
+    if(items.length)out.push({week:k,items});
+  });
+  return out;
 }
 function _buildRecentSummary(db,weekCount,maxIngs){
   const weeks=(db&&db.weeks)||{};
   const keys=Object.keys(weeks).sort((a,b)=>a<b?1:-1).slice(0,weekCount);
   return {
     generatedAt:new Date().toISOString(),
-    note:`直近${keys.length}週分の献立サマリー（週キーは月曜日の日付、新しい順）。days=主菜、sides=副菜・サラダ（料理名のみ）。分量・買い物情報は含まない`,
+    note:`直近${keys.length}週分の献立サマリー（週キーは月曜日の日付、新しい順）。days=主菜、sides=副菜・サラダ（料理名のみ）。分量は含まない。今週以降の買い物リストと手配チェックの状態はトップのshopWeeks`,
     weeks:keys.map(k=>{
       const days={};
       const sides={};
@@ -4076,7 +4128,7 @@ async function writeGist(payload,notify){
   try{
     const files={'menuapp-data.json':{content:JSON.stringify(payload,null,2)}};
     // ★V2.63.0：外部AI向けの軽量サマリーも同じGistに毎回保存する（menuapp-data.jsonは互換性のため従来通り）
-    if(payload&&payload.menuApp_v4)files['menuapp-recent.json']={content:JSON.stringify(buildRecentSummary(payload.menuApp_v4))};
+    if(payload&&payload.menuApp_v4)files['menuapp-recent.json']={content:JSON.stringify(buildRecentSummary(payload.menuApp_v4,payload.shopChecks))};
     const res=await fetch(`https://api.github.com/gists/${gistId}`,{
       method:'PATCH',
       headers:{Authorization:`token ${pat}`,'Content-Type':'application/json'},
