@@ -442,11 +442,12 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 // 夕食献立管理アプリ V2.75.0（2026-12-13 主菜と副菜を候補から別々に選び「決定」で週の献立に登録する画面を追加）
 // 変更履歴（Changelog）
 // V2.75.0:
-//  [BX-1] 管理画面に「🗳 候補から選ぶ」を追加。曜日ごとに主菜5案・副菜5案（母の魚がある日は母の魚も）をタップで選び、サラダ可の日はサラダの有無を選ぶ（週2日まで）。同じたんぱく質・系統、前後の日と同じ調理法、同じ副菜、主菜と同じ魚には「※月と同じ味噌」などの印を付ける（選ぶことはできる）
+//  [BX-1] 管理画面に「🗳 候補から選ぶ」を追加。曜日ごとに主菜5案・副菜5案（母の魚がある日は母の魚も）をタップで選び、サラダ可の日はサラダの有無を選ぶ（日数の上限なし、V2.75.0 BX-7 で週2日までの制限を外した）。同じたんぱく質・系統、前後の日と同じ調理法、同じ副菜、主菜と同じ魚には「※月と同じ味噌」などの印を付ける（選ぶことはできる）
 //  [BX-2] 「✅ 決定」で選んだ内容を週の献立（主菜・母の魚・副菜・サラダ、買い物リスト）に登録してWebへ保存。Gistの最新を読み直してから書き、選び直しの時は変えた曜日だけ書き換える。変えた曜日に関わる品の手配チェックと送信文は外す。候補の無い曜日は触らない
 //  [BX-3] 「📥 候補の取り込み」（#cand-import で直接開ける、ノートPC用）を追加。貼り付けた文章から {"type":"kondate-candidates"…} を切り出して検査し、Gistの別ファイル menuapp-candidates.json（候補と決定の記録、直近4週分）に保存。決定済みの週には取り込まない（「決定の記録を取り消す」で入れ直し可）。結果は id="cand-import-result" に data-status 付きで表示
 //  [BX-5] 取り込んだ値は文字列にそろえ、対象人数は3種類に限定。主菜ごとに「サラダ不可」(salad:false)を指定でき、その主菜を選んだ日はサラダが付かない。献立のラベル（豚・鶏・牛・海老・魚・肉無し・煮物など）をたんぱく質・調理法から付ける
 //  [BX-6] 「決定」は二重に押せないようにし、保存の応答で3ファイルの内容を確かめる。初回の決定では候補の無い曜日を「調理なし」にする（確認に表示）。手配チェックは新しく決めた曜日の品だけ外す。選択がそろうと次の曜日へ移る
+//  [BX-7] サラダを付ける日数の上限（週2日）を外し、サラダ可の日ならすべて選べるようにした（あお、最大4日）。丸ごと野菜1つで何日分作れるか（候補の salad.days_per_item、既定2日）と単位（salad.unit、既定「個」）を持ち、買い物リストのサラダの分量を「サラダ 2個（4日分）」のように選んだ日数から計算する。選ぶ画面にも今の個数を表示
 //  [BX-4] 起動時・手動同期で menuapp-candidates.json も端末に写す。起動時の同期で手元のデータを残した場合は、前回同期の時刻を進めないよう修正（古い手元のデータでGistを上書きする経路をふさぐ）
 // V2.74.0:
 //  [BW-1] menuapp-recent.json に shopWeeks を追加。今週（月曜始まり）以降の各週について、買い物リストの各品を {name,category,amount,days,status} で載せる。status は手配チェックの状態（'在庫あり'|'手配済み'|'未設定'）
@@ -2318,8 +2319,17 @@ function buildShoppingList(menus){
       const key=s.name;
       if(!buckets[cat].map[key])buckets[cat].map[key]={id:key,name:s.name,detail:s.type,days:[]};
       if(!buckets[cat].map[key].days.includes(d))buckets[cat].map[key].days.push(d);
+      // ★V2.75.0 BX-7：丸ごと野菜のサラダは、付けた日数から個数を出す（例「サラダ 2個（4日分）」）
+      const per=parseInt(s.perItem,10);
+      if(s.type==='サラダ'&&per>=1)buckets[cat].map[key].perItem={per,unit:s.unit||'個'};
     });
   });
+  Object.values(buckets).forEach(b=>Object.values(b.map).forEach(it=>{
+    if(!it.perItem)return;
+    const n=it.days.length;
+    it.detail=`サラダ ${Math.ceil(n/it.perItem.per)}${it.perItem.unit}（${n}日分）`;
+    delete it.perItem;
+  }));
   return Object.entries(buckets)
     .map(([cat,v])=>({category:cat,icon:v.icon,items:Object.values(v.map)}))
     .filter(c=>c.items.length>0);
@@ -4347,7 +4357,7 @@ function candNormalize(o){
     day.sides=day.sides.map(v=>{const x={};['id','name','search','note','stock'].forEach(k=>x[k]=S(v[k]).trim());return x;});
     if(Array.isArray(day.mother))day.mother=day.mother.map(v=>{const x={};['id','name','search','protein','amount','time','note','stock'].forEach(k=>x[k]=S(v[k]).trim());return x;});
     else delete day.mother;
-    if(day.salad&&day.salad.ok)day.salad={ok:true,name:S(day.salad.name).trim(),search:S(day.salad.search).trim(),stock:S(day.salad.stock).trim()};
+    if(day.salad&&day.salad.ok){const per=parseInt(day.salad.days_per_item,10);day.salad={ok:true,name:S(day.salad.name).trim(),search:S(day.salad.search).trim(),stock:S(day.salad.stock).trim(),days_per_item:(per>=1&&per<=4)?per:2,unit:S(day.salad.unit).trim()||'個'};}
     else day.salad={ok:false};
   });
   return o;
@@ -4418,6 +4428,7 @@ function candValidate(o){
     if(day.salad!=null){
       if(typeof day.salad!=='object'||typeof day.salad.ok!=='boolean')return `${d}曜の salad.ok は true か false にしてください`;
       if(day.salad.ok&&!str(day.salad.name))return `${d}曜のサラダ名（salad.name）がありません`;
+      if(day.salad.days_per_item!=null&&!/^[1-4]$/.test(String(day.salad.days_per_item).trim()))return `${d}曜の salad.days_per_item は1〜4の数字にしてください`;
     }
   }
   return '';
@@ -4596,7 +4607,6 @@ function renderAdminPick(){
   const d=candPickDay;
   const day=c.days[d];
   const p=picks[d]||{};
-  const saladCount=days.filter(x=>candSaladOn(c.days[x],picks[x])).length;
   let html='';
   html+=wk.decidedAt?`<div class="admin-card" style="border-left:4px solid var(--green)">✅ 決定済み（${esc(new Date(wk.decidedAt).toLocaleString('ja-JP'))}）。選び直して「決定」を押すと、変えた曜日だけ書き換えます。</div>`:'';
   html+=`<div class="admin-day-tabs" style="position:sticky;top:var(--header-h);z-index:50;background:var(--bg);padding-top:6px">${days.map(x=>`<div class="admin-day-tab${x===d?' active':''}" onclick="candPickDay='${jsArg(x)}';renderAdminPick()">${candDayDone(c.days[x],picks[x])?'✓':''}${esc(x)}</div>`).join('')}</div>`;
@@ -4610,14 +4620,15 @@ function renderAdminPick(){
   }
   const selMain=p.main?day.mains.find(m=>m.id===p.main):null;
   if(day.salad&&day.salad.ok&&selMain&&selMain.salad===false){
-    html+=`<div class="section-title">サラダ（週2日まで）</div><p style="font-size:13px;color:var(--gray);margin-bottom:8px">選んだ主菜にはサラダを付けられません（調理時間の都合）</p>`;
+    html+=`<div class="section-title">サラダ</div><p style="font-size:13px;color:var(--gray);margin-bottom:8px">選んだ主菜にはサラダを付けられません（調理時間の都合）</p>`;
   }else if(day.salad&&day.salad.ok){
     const on=!!p.salad;
-    const dis=!on&&saladCount>=2;
+    const dis=false;
+    const qty=candSaladQty(c,picks);
     const sst=(day.salad.stock||'').trim();
-    html+=`<div class="section-title">サラダ（週2日まで）</div>
+    html+=`<div class="section-title">サラダ（付ける日を選ぶ）</div>
       <div onclick="${dis?'':`candToggleSalad('${jsArg(d)}')`}" style="cursor:${dis?'default':'pointer'};opacity:${dis?.5:1};background:${on?'var(--green-l)':'#fff'};border:2px solid ${on?'var(--green)':'var(--border)'};border-radius:var(--r);padding:10px 12px;margin-bottom:8px">
-        <b>${on?'✅':'⬜'} 🥗 サラダを付ける</b>：${esc(day.salad.name)}${sst?`<div style="font-size:12px;${/在庫あり/.test(sst)?'color:var(--green)':'color:var(--red);font-weight:700'}">在庫：${esc(sst)}</div>`:''}${dis?'<div style="font-size:12px;color:var(--gray)">他の2日で選択済みです</div>':''}
+        <b>${on?'✅':'⬜'} 🥗 サラダを付ける</b>：${esc(day.salad.name)}${sst?`<div style="font-size:12px;${/在庫あり/.test(sst)?'color:var(--green)':'color:var(--red);font-weight:700'}">在庫：${esc(sst)}</div>`:''}${qty?`<div style="font-size:12px;color:var(--gray)">今の選び方で買う量：${esc(qty)}</div>`:''}
       </div>`;
   }
   const allDone=days.every(x=>candDayDone(c.days[x],picks[x]));
@@ -4652,8 +4663,6 @@ function candToggleSalad(d){
   const wk=all.weeks[w];if(!wk)return;
   const dr=candGetDraft(w,wk);
   const p=dr.picks[d]||(dr.picks[d]={});
-  const cnt=candDays(wk.cand).filter(x=>x!==d&&candSaladOn(wk.cand.days[x],dr.picks[x])).length;
-  if(!p.salad&&cnt>=2){showRatingToast('サラダは週2日までです');return;}
   p.salad=!p.salad;
   candSaveDraft(w,dr);
   renderAdminPick();
@@ -4663,6 +4672,15 @@ function candSaladOn(day,p){
   if(!p||!p.salad||!day||!day.salad||!day.salad.ok)return false;
   const m=p.main?day.mains.find(x=>x.id===p.main):null;
   return !(m&&m.salad===false);
+}
+// サラダを付けた日数から、丸ごと野菜を何個買うか（例「レタス 2個（4日分）」）。付けた日が無ければ空
+function candSaladQty(c,picks){
+  const on=candDays(c).filter(x=>candSaladOn(c.days[x],picks[x]));
+  if(!on.length)return '';
+  const sl=c.days[on[0]].salad;
+  const per=sl.days_per_item||2;
+  const veg=String(sl.search||sl.name).replace(/\s*\d+\s*(個|玉|株|本|袋)\s*$/,'').trim();
+  return `${veg} ${Math.ceil(on.length/per)}${sl.unit||'個'}（${on.length}日分）`;
 }
 function candSamePick(a,b){
   a=a||{};b=b||{};
@@ -4698,7 +4716,7 @@ function candBuildDay(day,p){
     if(mo){const a=String(mo.amount||'1袋');dishes.push({target:'母（1人分）',menu:mo.name.trim(),time:mo.time||'',labels:['魚','レトルト完成品'],ingredients:[{n:(mo.search||mo.name).trim(),a1:a,a2:a,a3:a}]});}
   }
   const sides=[{type:'副菜',name:s.name.trim(),search:(s.search||s.name).trim()}];
-  if(candSaladOn(day,p))sides.push({type:'サラダ',name:day.salad.name.trim(),search:(day.salad.search||day.salad.name).trim()});
+  if(candSaladOn(day,p))sides.push({type:'サラダ',name:day.salad.name.trim(),search:(day.salad.search||day.salad.name).trim(),perItem:day.salad.days_per_item||2,unit:day.salad.unit||'個'});
   return {cooking:true,dishes,sides};
 }
 // 手配チェックのキー（買い物リストの品名）になる名前
