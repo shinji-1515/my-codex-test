@@ -445,6 +445,8 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [BX-1] 管理画面に「🗳 候補から選ぶ」を追加。曜日ごとに主菜5案・副菜5案（母の魚がある日は母の魚も）をタップで選び、サラダ可の日はサラダの有無を選ぶ（週2日まで）。同じたんぱく質・系統、前後の日と同じ調理法、同じ副菜、主菜と同じ魚には「※月と同じ味噌」などの印を付ける（選ぶことはできる）
 //  [BX-2] 「✅ 決定」で選んだ内容を週の献立（主菜・母の魚・副菜・サラダ、買い物リスト）に登録してWebへ保存。Gistの最新を読み直してから書き、選び直しの時は変えた曜日だけ書き換える。変えた曜日に関わる品の手配チェックと送信文は外す。候補の無い曜日は触らない
 //  [BX-3] 「📥 候補の取り込み」（#cand-import で直接開ける、ノートPC用）を追加。貼り付けた文章から {"type":"kondate-candidates"…} を切り出して検査し、Gistの別ファイル menuapp-candidates.json（候補と決定の記録、直近4週分）に保存。決定済みの週には取り込まない（「決定の記録を取り消す」で入れ直し可）。結果は id="cand-import-result" に data-status 付きで表示
+//  [BX-5] 取り込んだ値は文字列にそろえ、対象人数は3種類に限定。主菜ごとに「サラダ不可」(salad:false)を指定でき、その主菜を選んだ日はサラダが付かない。献立のラベル（豚・鶏・牛・海老・魚・肉無し・煮物など）をたんぱく質・調理法から付ける
+//  [BX-6] 「決定」は二重に押せないようにし、保存の応答で3ファイルの内容を確かめる。初回の決定では候補の無い曜日を「調理なし」にする（確認に表示）。手配チェックは新しく決めた曜日の品だけ外す。選択がそろうと次の曜日へ移る
 //  [BX-4] 起動時・手動同期で menuapp-candidates.json も端末に写す。起動時の同期で手元のデータを残した場合は、前回同期の時刻を進めないよう修正（古い手元のデータでGistを上書きする経路をふさぐ）
 // V2.74.0:
 //  [BW-1] menuapp-recent.json に shopWeeks を追加。今週（月曜始まり）以降の各週について、買い物リストの各品を {name,category,amount,days,status} で載せる。status は手配チェックの状態（'在庫あり'|'手配済み'|'未設定'）
@@ -3990,6 +3992,11 @@ async function syncFromGist(){
       // ★S-3修正：競合検出の基準となる「最後に確認したGist側の献立時刻」を記録する
       // ★V2.75.0修正：Gist側を取り込んだ時だけ進める（手元を残した時に進めると、次の保存で古い手元のデータがGistを上書きするため）
       if(gistMenuTs)localStorage.setItem('menuApp_lastSyncedMenuTs',gistMenuTs);
+      localStorage.removeItem('menuApp_syncConflict');
+    }else if(raw.menuApp_v4){
+      // ★V2.75.0：手元を残した時、Gistの方が前回同期より新しければ食い違いの印を残し、管理画面に表示する
+      const base=localStorage.getItem('menuApp_lastSyncedMenuTs')||'';
+      if(gistMenuTs&&base&&gistMenuTs>base)localStorage.setItem('menuApp_syncConflict','1');
     }
     // ★V2.75.0：候補と決定の記録（別ファイル）も端末に写す
     const cf=gist.files['menuapp-candidates.json'];
@@ -4039,6 +4046,7 @@ async function manualSync(){
     if(cf&&!cf.truncated){try{JSON.parse(cf.content);localStorage.setItem('menuApp_candidates',cf.content);}catch(e){}}
     const ts=raw.menuUpdatedAt||raw.updatedAt||'';
     if(ts){localStorage.setItem('menuApp_localUpdatedAt',ts);localStorage.setItem('menuApp_lastSyncedMenuTs',ts);}
+    localStorage.removeItem('menuApp_syncConflict');
     DB=loadData();
     render();
     showRatingToast('✅ 最新の献立に同期しました');
@@ -4314,8 +4322,35 @@ async function candPatch(files){
   try{
     const res=await fetch(`https://api.github.com/gists/${gistId}`,{method:'PATCH',headers:{Authorization:`token ${pat}`,'Content-Type':'application/json'},body:JSON.stringify({files})});
     if(!res.ok)return 'Web保存失敗（'+res.status+'）';
+    // 応答に書いたファイルがすべて同じ内容で含まれているかを確かめる（直後のGETは古い内容を返すことがあるため）
+    try{
+      const saved=await res.json();
+      const bad=Object.keys(files).filter(k=>!(saved.files&&saved.files[k])||(!saved.files[k].truncated&&saved.files[k].content!==files[k].content));
+      if(bad.length)return '保存後の確認で一致しないファイルがあります：'+bad.join(', ');
+    }catch(e){return '保存結果を確認できませんでした';}
     return '';
   }catch(e){return 'Web保存エラー：ネットワークを確認してください';}
+}
+// ★取り込んだ値の形をそろえる（数値などを文字列に、対象人数は決まった3種類に）
+function candNormalize(o){
+  const S=v=>v==null?'':String(v);
+  const T=v=>{v=S(v);if(v==='3人分'||v==='父・兄（2人分）'||v==='母（1人分）')return v;if(/父|兄|2人/.test(v))return '父・兄（2人分）';if(/母|1人/.test(v))return '母（1人分）';return '3人分';};
+  Object.keys(o.days).forEach(d=>{
+    const day=o.days[d];
+    day.mains=day.mains.map(m=>{
+      const x={};['id','label','menu','time','protein','flavor','method','note','stock'].forEach(k=>x[k]=S(m[k]).trim());
+      x.target=T(m.target);
+      if(m.salad===false)x.salad=false;
+      x.ingredients=(m.ingredients||[]).map(i=>{const y={n:S(i.n).trim(),a:S(i.a).trim()};if(i.item!=null&&S(i.item).trim())y.item=S(i.item).trim();return y;});
+      return x;
+    });
+    day.sides=day.sides.map(v=>{const x={};['id','name','search','note','stock'].forEach(k=>x[k]=S(v[k]).trim());return x;});
+    if(Array.isArray(day.mother))day.mother=day.mother.map(v=>{const x={};['id','name','search','protein','amount','time','note','stock'].forEach(k=>x[k]=S(v[k]).trim());return x;});
+    else delete day.mother;
+    if(day.salad&&day.salad.ok)day.salad={ok:true,name:S(day.salad.name).trim(),search:S(day.salad.search).trim(),stock:S(day.salad.stock).trim()};
+    else day.salad={ok:false};
+  });
+  return o;
 }
 // 書き込み可能な端末か（管理者かつPAT設定済み）。不可なら理由を返す
 function candWriteBlocker(){
@@ -4415,6 +4450,7 @@ async function candImport(){
   try{o=JSON.parse(js);}catch(e){candSetResult('error','⚠️ JSONの書式が正しくありません（'+e.message+'）');return;}
   const err=candValidate(o);
   if(err){candSetResult('error','⚠️ '+err);return;}
+  candNormalize(o);
   if(btn)btn.disabled=true;
   candSetResult('working','⏳ 取り込み中...');
   try{
@@ -4430,13 +4466,10 @@ async function candImport(){
     // 直近4週分だけ残す（取り込む週は必ず残す）
     Object.keys(cands.weeks).sort().reverse().slice(CAND_KEEP_WEEKS).forEach(k=>{if(k!==o.week)delete cands.weeks[k];});
     cands.version=1;cands.updatedAt=now;
+    // 保存の応答で、書いた内容が入っていることを確かめる（candPatch内）
     const e=await candPatch({[CAND_FILE]:{content:JSON.stringify(cands)}});
     if(e){candSetResult('error','⚠️ '+e);return;}
-    // 書けたことを読み直して確かめる
-    const chk=await candFetchGist();
-    const ok=chk&&chk.cands&&chk.cands.weeks&&chk.cands.weeks[o.week]&&chk.cands.weeks[o.week].importedAt===now;
-    if(!ok){candSetResult('error','⚠️ 保存後の確認で候補が見つかりませんでした。もう一度「取り込む」を押してください');return;}
-    candSaveLocal(chk.cands);
+    candSaveLocal(cands);
     localStorage.removeItem(candDraftKey(o.week));
     const n=candDays(o).map(d=>`${d}:主${o.days[d].mains.length}副${o.days[d].sides.length}${o.days[d].mother&&o.days[d].mother.length?'母'+o.days[d].mother.length:''}`).join(' ');
     candSetResult('ok',`✅ ${o.week}週の候補を取り込みました（${n}）`,{week:o.week,importedAt:now});
@@ -4457,6 +4490,7 @@ function renderAdminCandBox(){
     html+=`<button class="btn-primary" style="margin-bottom:8px;background:var(--navy)" onclick="candOpenPick('${jsArg(k)}')">🗳 候補から選ぶ（${esc(getWeekLabel(k))}・${st}）</button>`;
   });
   html+=`<button class="btn-secondary" style="margin:0 0 16px" onclick="go('admin-cand-import')">📥 候補の取り込み（ノートPC用）</button>`;
+  if(localStorage.getItem('menuApp_syncConflict'))html=`<div class="admin-card" style="border-left:4px solid var(--red);font-size:13px">⚠️ この端末の献立とWebの献立が食い違っています（この端末の保存がWebに届いていない可能性があります）。トップ画面の🔄（最新の献立に同期）でWebの内容に合わせてから編集してください。</div>`+html;
   box.innerHTML=html;
 }
 
@@ -4565,7 +4599,7 @@ function renderAdminPick(){
   const saladCount=days.filter(x=>candSaladOn(c.days[x],picks[x])).length;
   let html='';
   html+=wk.decidedAt?`<div class="admin-card" style="border-left:4px solid var(--green)">✅ 決定済み（${esc(new Date(wk.decidedAt).toLocaleString('ja-JP'))}）。選び直して「決定」を押すと、変えた曜日だけ書き換えます。</div>`:'';
-  html+=`<div class="admin-day-tabs">${days.map(x=>`<div class="admin-day-tab${x===d?' active':''}" onclick="candPickDay='${jsArg(x)}';renderAdminPick()">${candDayDone(c.days[x],picks[x])?'✓':''}${esc(x)}</div>`).join('')}</div>`;
+  html+=`<div class="admin-day-tabs" style="position:sticky;top:var(--header-h);z-index:50;background:var(--bg);padding-top:6px">${days.map(x=>`<div class="admin-day-tab${x===d?' active':''}" onclick="candPickDay='${jsArg(x)}';renderAdminPick()">${candDayDone(c.days[x],picks[x])?'✓':''}${esc(x)}</div>`).join('')}</div>`;
   html+=`<div class="section-title">主菜（${esc(d)}曜・${esc((day.mains[0]&&day.mains[0].target)||'')}）</div>`;
   html+=day.mains.map(m=>candCard(d,'main',m,p.main===m.id,candMarks(c,picks,d,'main',m))).join('');
   html+=`<div class="section-title">副菜</div>`;
@@ -4588,7 +4622,8 @@ function renderAdminPick(){
   }
   const allDone=days.every(x=>candDayDone(c.days[x],picks[x]));
   const left=days.filter(x=>!candDayDone(c.days[x],picks[x]));
-  html+=`<button class="btn-primary" style="margin-top:16px;${allDone?'':'opacity:.5'}" ${allDone?'':'disabled'} onclick="candDecide()">✅ 決定（週の献立に登録）</button>`;
+  const can=allDone&&!candBusy;
+  html+=`<button class="btn-primary" style="margin-top:16px;${can?'':'opacity:.5'}" ${can?'':'disabled'} onclick="candDecide()">${candBusy?'⏳ 保存中...':'✅ 決定（週の献立に登録）'}</button>`;
   if(!allDone)html+=`<p style="font-size:13px;color:var(--gray);margin-top:6px">まだ選んでいない曜日：${left.map(esc).join('・')}</p>`;
   if(wk.decidedAt)html+=`<button class="btn-secondary" onclick="candUndoDecision()">決定の記録を取り消す（候補を入れ直せるようにする）</button>`;
   html+=`<button class="btn-secondary" onclick="go('admin')">管理画面に戻る</button>`;
@@ -4600,8 +4635,15 @@ function candPick(d,kind,id){
   const wk=all.weeks[w];if(!wk)return;
   const dr=candGetDraft(w,wk);
   const p=dr.picks[d]||(dr.picks[d]={});
+  const wasDone=candDayDone(wk.cand.days[d],p);
   p[kind]=p[kind]===id?null:id;
   candSaveDraft(w,dr);
+  // その日の選択がそろったら、まだの曜日へ移って先頭に戻す（サラダを選べる日はそのまま）
+  const day=wk.cand.days[d];
+  if(!wasDone&&candDayDone(day,p)&&!(day.salad&&day.salad.ok)){
+    const next=candDays(wk.cand).find(x=>!candDayDone(wk.cand.days[x],dr.picks[x]));
+    if(next){candPickDay=next;renderAdminPick();window.scrollTo(0,0);showRatingToast(`${d}曜を選びました。次は${next}曜です`);return;}
+  }
   renderAdminPick();
 }
 function candToggleSalad(d){
@@ -4630,10 +4672,13 @@ function candSamePick(a,b){
 function candLabels(m){
   const L=new Set();
   const pr=candProtein(m);
-  if(pr==='エビ')L.add('海老');
-  else if(['豚','鶏','牛'].includes(pr)){L.add(pr);L.add('肉メイン');}
-  else if(/ひき|合いびき|ミンチ/.test(pr)){L.add('ひき肉');L.add('肉メイン');}
-  else if(pr&&pr!=='なし')L.add('魚');
+  if(/^なし/.test(pr)||!pr)L.add('肉無し');
+  else if(/えび|エビ|海老/.test(pr))L.add('海老');
+  else if(/ひき|ミンチ/.test(pr)){L.add('ひき肉');L.add('肉メイン');}
+  else if(/豚/.test(pr)){L.add('豚');L.add('肉メイン');}
+  else if(/鶏|チキン|ささみ/.test(pr)){L.add('鶏');L.add('肉メイン');}
+  else if(/牛/.test(pr)){L.add('牛');L.add('肉メイン');}
+  else if(RECENT_FISH.some(([,re])=>re.test(pr))||/魚|さわら|赤魚|めかじき|かじき/.test(pr))L.add('魚');
   const me=m.method||'';
   if(/煮/.test(me))L.add('煮物');
   if(/焼/.test(me))L.add('焼き物');
@@ -4668,7 +4713,23 @@ function candDayItemNames(day){
   (day.sides||[]).forEach(s=>{if(s.name&&s.name.trim())n.add(s.name);});
   return n;
 }
+let candBusy=false;
+// 決定する曜日（初回は候補のある全曜日、選び直しは前回の決定から変わった曜日）
+function candChangedDays(c,picks,wk){
+  const days=candDays(c);
+  return wk.decidedAt?days.filter(d=>!candSamePick(picks[d],wk.decidedPicks&&wk.decidedPicks[d])):days;
+}
+// 初回の決定で外す曜日（候補が無いのに献立が入っている曜日）
+function candDropDays(c,wk,menus){
+  if(wk.decidedAt||!menus)return [];
+  return DAYS.filter(d=>!(c.days&&c.days[d])&&menus[d]&&menus[d].cooking);
+}
+function candHasUnsent(){
+  const l=localStorage.getItem('menuApp_localUpdatedAt')||'',s=localStorage.getItem('menuApp_lastSyncedMenuTs')||'';
+  return !!(l&&s&&l>s);
+}
 function candDecide(){
+  if(candBusy){showRatingToast('保存中です。少しお待ちください');return;}
   const w=state.pickWeek;
   const all=candLoadLocal();
   const wk=all.weeks[w];if(!wk)return;
@@ -4678,7 +4739,7 @@ function candDecide(){
   if(!days.every(d=>candDayDone(c.days[d],dr.picks[d]))){showRatingToast('まだ選んでいない曜日があります');return;}
   const blocker=candWriteBlocker();
   if(blocker){showRatingToast('⚠️ '+blocker+'。この端末では決定できません');return;}
-  const changed=wk.decidedAt?days.filter(d=>!candSamePick(dr.picks[d],wk.decidedPicks&&wk.decidedPicks[d])):days;
+  const changed=candChangedDays(c,dr.picks,wk);
   if(!changed.length){showRatingToast('前回の決定から変わった曜日はありません');return;}
   const lines=changed.map(d=>{
     const nd=candBuildDay(c.days[d],dr.picks[d]);
@@ -4686,33 +4747,51 @@ function candDecide(){
   }).join('<br>');
   const ex=DB.weeks&&DB.weeks[w]&&DB.weeks[w].menus;
   const over=ex?changed.filter(d=>ex[d]&&ex[d].cooking&&(ex[d].dishes||[]).some(x=>x.menu&&x.menu.trim())):[];
+  const drop=candDropDays(c,wk,ex);
   const msg=`${esc(getWeekLabel(w))}の献立に登録します。<div style="font-size:13px;font-weight:400;margin-top:8px">${lines}</div>`
     +(over.length?`<div style="font-size:13px;color:var(--red);margin-top:8px">${over.map(esc).join('・')}曜の今の献立は上書きされます（手で直した分量・送信文も消えます）。</div>`:'')
-    +(wk.decidedAt?'<div style="font-size:13px;font-weight:400;margin-top:8px">変えた曜日だけ書き換えます。</div>':'');
+    +(drop.length?`<div style="font-size:13px;color:var(--red);margin-top:8px">候補の無い${drop.map(esc).join('・')}曜の今の献立は「調理なし」になります。</div>`:'')
+    +(wk.decidedAt?'<div style="font-size:13px;font-weight:400;margin-top:8px">変えた曜日だけ書き換えます。</div>':'')
+    +(candHasUnsent()?'<div style="font-size:13px;color:var(--red);margin-top:8px">この端末にWebへ送れていない献立の変更があります。決定するとWebの内容が使われ、その変更は消えます。</div>':'');
   appConfirm(msg,()=>candDoDecide(w,changed));
 }
+function candAlert(msg){appConfirm(msg,()=>{});}
 async function candDoDecide(w,changed){
+  if(candBusy)return;
+  candBusy=true;
+  try{await _candDoDecide(w,changed);}finally{candBusy=false;if(state.page==='admin-pick')renderAdminPick();}
+}
+async function _candDoDecide(w,changed){
   showRatingToast('⏳ 保存中...');
   const g=await candFetchGist();
-  if(!g||!g.data||!g.data.menuApp_v4||!g.data.menuApp_v4.weeks){showRatingToast('⚠️ Webの現在のデータを読めなかったため中止しました');return;}
+  if(!g||!g.data||!g.data.menuApp_v4||!g.data.menuApp_v4.weeks){candAlert('⚠️ Webの現在のデータを読めなかったため、保存を中止しました。選んだ内容は残っています。');return;}
   const cands=g.cands&&g.cands.weeks?g.cands:{version:1,weeks:{}};
   const wk=cands.weeks[w];
   const local=candLoadLocal().weeks[w];
   if(!wk||!local||wk.importedAt!==local.importedAt){
     if(wk)candSaveLocal(cands);
-    showRatingToast('⚠️ 候補が入れ替わっていました。画面を見直してから決定してください');
-    renderAdminPick();return;
+    candAlert('⚠️ 候補が入れ替わっていました。画面を見直してから決定してください。');
+    return;
   }
   const dr=candGetDraft(w,wk);
   const c=wk.cand;
+  // 別の端末で決定・取り消しがあった場合は、差分が変わるため中止して見直してもらう
+  const changedNow=candChangedDays(c,dr.picks,wk);
+  if(changedNow.join()!==changed.join()){
+    candSaveLocal(cands);
+    candAlert('⚠️ 別の端末で決定の内容が変わっていました。画面を見直してから、もう一度「決定」を押してください。');
+    return;
+  }
   const db=g.data.menuApp_v4;
   const week=db.weeks[w]||{menus:{},availableFish:''};
   week.menus=week.menus||{};
   DAYS.forEach(d=>{if(!week.menus[d])week.menus[d]={cooking:false,dishes:[],sides:[]};});
   const resetNames=new Set();
+  // 初回の決定では、候補の無い曜日は「調理なし」にする
+  candDropDays(c,local,week.menus).forEach(d=>{week.menus[d]={cooking:false,dishes:[],sides:[]};});
   changed.forEach(d=>{
-    candDayItemNames(week.menus[d]).forEach(n=>resetNames.add(n));
     week.menus[d]=candBuildDay(c.days[d],dr.picks[d]);
+    // 新しく決めた曜日の品だけ手配チェックを外す（変えていない曜日の品の状態は残す）
     candDayItemNames(week.menus[d]).forEach(n=>resetNames.add(n));
   });
   delete week.sendText;
@@ -4742,7 +4821,7 @@ async function candDoDecide(w,changed){
     'menuapp-recent.json':{content:JSON.stringify(buildRecentSummary(db,shopChecks))},
     [CAND_FILE]:{content:JSON.stringify(cands)}
   });
-  if(e){showRatingToast('⚠️ '+e+'（選んだ内容は残っています）');return;}
+  if(e){candAlert('⚠️ '+e+'。選んだ内容は残っています。もう一度「決定」を押してください。');return;}
   // 書いた内容と時刻に端末の状態をそろえる
   try{localStorage.setItem('menuApp_v4',JSON.stringify(db));}catch(x){}
   localStorage.setItem('menuApp_localUpdatedAt',now);
