@@ -4413,7 +4413,7 @@ function candValidate(o){
         ids.add(x.id);
         if(!str(x[nameKey]))return `${d}曜の${lab} ${x.id} の名前（${nameKey}）がありません`;
         // ★V2.76.0 BY-14：選んだ案を名前で見分けるため、同じ一覧に同じ名前は置けない
-        const nm=str(x[nameKey]).trim();
+        const nm=String(x[nameKey]).trim();
         if(names.has(nm))return `${d}曜の${lab}に同じ名前「${nm}」の案が2つあります`;
         names.add(nm);
       }
