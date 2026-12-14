@@ -446,6 +446,13 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [BY-5] 候補に無い料理・副菜・サラダ（🎲 ランダム、📚 プリセット、手入力）には献立欄で「在庫未確認」の印を付け、決定の記録に unchecked:true を付ける（ノートPCが在庫を確かめてからかごに入れる）
 //  [BY-6] 候補の形 v2 に対応：主菜・副菜・サラダに vol（量の目安）、副菜に time・ingredients、サラダは複数案の salads 配列（以前の salad{ok…} は1案として読む）。副菜の材料は買い物リストに材料ごとに載せる
 //  [BY-7] 管理画面の入口を「🗳 候補が届いた週を開く（週・未決定／決定済み）」に変更。決定の取り消しは週の編集画面から行う
+//  [BY-8] 保存中の二度押しを防ぎ、決定は保存した時点の写しで記録する
+//  [BY-9] V2.75で記録した決定とは料理名・副菜名で比べ、形の違いだけで全曜日を「変わった」扱いにしない
+//  [BY-10] 画面を開いた後にノートPCが候補を入れ直していたら、決定を記録せずに見直しを促す
+//  [BY-11] 画面を開いた直後の候補の読み直しは、候補が変わった時だけ、入力中でなければ描き直す
+//  [BY-12] 廃止した画面が戻る履歴に残っていても落ちないよう、管理画面へ切り替える
+//  [BY-13] 買い物リストでサラダと副菜の材料が同じ名前でも、分量の行を上書きしない
+//  [BY-14] 候補の取り込みで、同じ一覧に同じ名前の案があればはじく
 // V2.75.0（2026-12-13 主菜と副菜を候補から別々に選び「決定」で週の献立に登録する画面を追加）:
 //  [BX-1] 管理画面に「🗳 候補から選ぶ」を追加。曜日ごとに主菜5案・副菜5案（母の魚がある日は母の魚も）をタップで選び、サラダ可の日はサラダの有無を選ぶ（日数の上限なし、V2.75.0 BX-7 で週2日までの制限を外した）。同じたんぱく質・系統、前後の日と同じ調理法、同じ副菜、主菜と同じ魚には「※月と同じ味噌」などの印を付ける（選ぶことはできる）
 //  [BX-2] 「✅ 決定」で選んだ内容を週の献立（主菜・母の魚・副菜・サラダ、買い物リスト）に登録してWebへ保存。Gistの最新を読み直してから書き、選び直しの時は変えた曜日だけ書き換える。変えた曜日に関わる品の手配チェックと送信文は外す。候補の無い曜日は触らない
@@ -1186,6 +1193,8 @@ let state={page:'top',weekKey:null,weekTab:'menu',weekDay:'月'};
 // ★V2.41.0新設：端末の戻るボタンでアプリ内の画面遷移を戻れるようにする
 let isPopStateNav=false;
 function go(page,opts={}){
+  // ★V2.76.0 BY-12：廃止した画面（例：以前の「候補から選ぶ」）が履歴に残っていても落ちないよう、管理画面へ切り替える
+  if(!document.getElementById('screen-'+page))page='admin';
   Object.assign(state,{page},opts);
   document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
   document.getElementById('screen-'+page).classList.add('active');
@@ -2334,7 +2343,9 @@ function buildShoppingList(menus){
           const ic=catIng(key);
           if(!buckets[ic].map[key])buckets[ic].map[key]={id:key,name:key,detail:'',days:[]};
           const it=buckets[ic].map[key];
-          it.detail+=(it.detail?'、':'')+`${String(i.a||'').trim()||'適量'}(${s.name.slice(0,8)})`;
+          const part=`${String(i.a||'').trim()||'適量'}(${s.name.slice(0,8)})`;
+          it.detail+=(it.detail?'、':'')+part;
+          it.sideDetail=(it.sideDetail?it.sideDetail+'、':'')+part;
           if(!it.days.includes(d))it.days.push(d);
         });
         return;
@@ -2349,9 +2360,11 @@ function buildShoppingList(menus){
     });
   });
   Object.values(buckets).forEach(b=>Object.values(b.map).forEach(it=>{
+    // ★V2.76.0 BY-13：副菜の材料とサラダが同じ品（例：レタス）でも、副菜の分量を残す
+    const side=it.sideDetail;delete it.sideDetail;
     if(!it.perItem)return;
     const n=it.days.length;
-    it.detail=`サラダ ${Math.ceil(n/it.perItem.per)}${it.perItem.unit}（${n}日分）`;
+    it.detail=`サラダ ${Math.ceil(n/it.perItem.per)}${it.perItem.unit}（${n}日分）`+(side?'、'+side:'');
     delete it.perItem;
   }));
   return Object.entries(buckets)
@@ -2359,7 +2372,10 @@ function buildShoppingList(menus){
     .filter(c=>c.items.length>0);
 }
 
+let awSaving=false;
 function saveAdminWeek(){
+  // ★V2.76.0 BY-8：保存中にもう一度押しても、保存と決定の記録を二重に走らせない
+  if(awSaving){showRatingToast('⏳ 保存中です。終わるまでお待ちください');return;}
   const startDate=document.getElementById('aw-start-date').value.trim();
   if(!startDate){alert('週開始日を入力してください');return;}
   const menus={};
@@ -2372,6 +2388,9 @@ function saveAdminWeek(){
   const weekKey=startDate;
   const isNew=!state.editingWeekKey||state.editingWeekKey!==weekKey;
   const doSave=async()=>{
+    if(awSaving)return;
+    // ★V2.76.0 BY-8：保存した時点の写しで決定を記録する（通信中に画面を直しても、Webの献立と記録がずれない）
+    const snap=JSON.parse(JSON.stringify(menus));
     DB.weeks[weekKey]={menus,shopping:buildShoppingList(menus),availableFish};
     if(state.editingWeekKey&&state.editingWeekKey!==weekKey){
       delete DB.weeks[state.editingWeekKey];
@@ -2382,14 +2401,18 @@ function saveAdminWeek(){
     localStorage.setItem('menuApp_localUpdatedAt',new Date().toISOString());
     showRatingToast('⏳ Webに保存中...');
     // ★S-2修正：明示保存なので失敗理由の通知を有効化(notify=true)
-    const ok=await pushMenuToGist(true);
+    awSaving=true;
+    let ok=false,r=null;
+    try{
+      ok=await pushMenuToGist(true);
+      if(ok&&decide){showRatingToast('⏳ 決定を記録中...');r=await candRecordDecision(weekKey,snap);}
+    }finally{awSaving=false;}
     if(ok&&decide){
-      showRatingToast('⏳ 決定を記録中...');
-      const r=await candRecordDecision(weekKey,menus);
       if(r==='ok')showRatingToast('✅ Webに保存し、決定として記録しました');
       else if(r==='same')showRatingToast('✅ Webに保存しました（前回の決定から変わった曜日はありません）');
+      else if(r==='replaced')candAlert('⚠️ 献立はWebに保存しましたが、その間にノートPCが候補を入れ直していたため、決定は記録していません。候補を見直してから、もう一度「💾 保存する」を押してください。');
       else candAlert('⚠️ 献立はWebに保存しましたが、決定の記録に失敗しました（'+esc(r)+'）。もう一度「💾 保存する」を押してください。');
-      if(state.page==='admin-week'&&adminWeekTab==='menu')renderAdminDayContent();
+      if(state.page==='admin-week'&&adminWeekTab==='menu'&&!awTyping())renderAdminDayContent();
     }else if(ok)showRatingToast('✅ Webに保存しました');
     // 失敗時はwriteGist内で理由付きのトーストが既に表示される
     renderAdminShopChecklist();
@@ -4383,12 +4406,16 @@ function candValidate(o){
       if(v&&(v.ingredients||[]).some(i=>!i||!str(i.n)))return `${d}曜の副菜 ${v.id} に名前（n）の無い材料があります`;
     }
     for(const [lab,arr,nameKey] of lists){
-      const ids=new Set();
+      const ids=new Set(),names=new Set();
       for(const x of arr){
         if(!x||!str(x.id))return `${d}曜の${lab}に id の無い案があります`;
         if(ids.has(x.id))return `${d}曜の${lab}の id「${x.id}」が重複しています`;
         ids.add(x.id);
         if(!str(x[nameKey]))return `${d}曜の${lab} ${x.id} の名前（${nameKey}）がありません`;
+        // ★V2.76.0 BY-14：選んだ案を名前で見分けるため、同じ一覧に同じ名前は置けない
+        const nm=str(x[nameKey]).trim();
+        if(names.has(nm))return `${d}曜の${lab}に同じ名前「${nm}」の案が2つあります`;
+        names.add(nm);
       }
     }
     for(const mn of day.mains){
@@ -4483,11 +4510,19 @@ function candOpenWeek(w){
   go('admin-week');
 }
 // 週の編集画面を開いた時に、Webの最新の候補と決定の記録を読み直す
+function awTyping(){
+  const a=document.activeElement;
+  const box=document.getElementById('aw-day-content');
+  return !!(a&&box&&box.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+}
 async function candRefreshForWeek(){
+  const before=JSON.stringify(candLoadLocal().weeks||{});
   const g=await candFetchGist();
   if(!g||!g.cands)return;
   candSaveLocal(g.cands);
-  if(state.page==='admin-week'&&adminWeekTab==='menu')renderAdminDayContent();
+  // ★V2.76.0 BY-11：候補が変わった時だけ、入力中でなければ描き直す
+  if(JSON.stringify(g.cands.weeks||{})===before)return;
+  if(state.page==='admin-week'&&adminWeekTab==='menu'&&!awTyping())renderAdminDayContent();
 }
 
 // ---------- 週の編集画面の中で候補から選ぶ（V2.76.0） ----------
@@ -4775,7 +4810,12 @@ function candDecidedMenus(c,menus){
 }
 function candChangedFrom(wk,dm){
   const days=Object.keys(dm);
-  return wk.decidedAt?days.filter(d=>JSON.stringify(dm[d])!==JSON.stringify((wk.decidedMenus||{})[d])):days;
+  if(!wk.decidedAt)return days;
+  const prev=wk.decidedMenus||{};
+  // ★V2.76.0 BY-9：V2.75で記録した決定（cooking が無い形）とは、料理名と副菜・サラダ名だけで比べる（形の違いで全曜日が変わった扱いにならないように）
+  const legacy=Object.values(prev).some(x=>x&&x.cooking===undefined);
+  const key=x=>legacy?JSON.stringify({d:((x&&x.dishes)||[]).map(o=>o.menu),s:((x&&x.sides)||[]).map(o=>o.type+':'+o.name)}):JSON.stringify(x);
+  return days.filter(d=>key(dm[d])!==key(prev[d]));
 }
 // 保存前の確認の文面
 function candDecideMessage(w,menus){
@@ -4798,6 +4838,9 @@ async function candRecordDecision(w,menus){
   const g=await candFetchGist();
   if(!g||!g.cands||!g.cands.weeks||!g.cands.weeks[w]||!g.cands.weeks[w].cand)return 'Webの候補の記録を読めませんでした';
   const cands=g.cands,wk=cands.weeks[w],c=wk.cand;
+  // ★V2.76.0 BY-10：画面を開いた後にノートPCが候補を入れ直していたら、記録しない（見ていない候補を基準にしない）
+  const lw=candLoadLocal().weeks[w];
+  if(!lw||lw.importedAt!==wk.importedAt){candSaveLocal(cands);return 'replaced';}
   const dm=candDecidedMenus(c,menus);
   const changed=candChangedFrom(wk,dm);
   if(!changed.length){candSaveLocal(cands);return 'same';}
