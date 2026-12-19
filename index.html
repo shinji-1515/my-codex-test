@@ -338,6 +338,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
   <div class="content no-pad-bottom">
     <div id="admin-cand-box"></div>
     <button class="btn-primary" style="margin-bottom:16px" onclick="goAdminNewWeek()">＋ 新しい週を追加</button>
+    <button class="btn-secondary" style="margin-bottom:8px" onclick="go('admin-pantry')">🧊 家にある材料</button>
     <button class="btn-secondary" style="margin-bottom:16px" onclick="go('random-settings')">🎲 ランダム生成設定</button>
     <div class="section-title">登録済み週</div>
     <div id="admin-week-list"></div>
@@ -412,6 +413,12 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
   </div>
 </div>
 
+<!-- ★V2.77.0新設：家にある材料 -->
+<div id="screen-admin-pantry" class="screen">
+  <div class="header"><button class="back-btn" onclick="go('admin')">←</button><h1>🧊 家にある材料</h1></div>
+  <div class="content no-pad-bottom" id="admin-pantry-content"></div>
+</div>
+
 <!-- ★V2.75.0新設：候補の取り込み（ノートPC用。#cand-import で直接開ける） -->
 <div id="screen-admin-cand-import" class="screen">
   <div class="header"><button class="back-btn" onclick="go('admin')">←</button><h1>📥 候補の取り込み</h1></div>
@@ -432,12 +439,23 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.76.0（更新日 2026-12-15）
+// 夕食献立管理アプリ V2.77.0（更新日 2026-12-20）
 // 変更内容（3行サマリ）
-//  1. 「新しい週を追加」から「今週買える魚」の欄と「📥 1週間分をまとめて取り込み」を削除
-//  2. 候補選びを週の編集画面の曜日タブの中へ移し、主菜・副菜・サラダを各10案から同じ形で選べるようにした（量の合う副菜・サラダを上に並べる）
-//  3. 「💾 保存する」を決定として記録（変えた曜日だけノートPCが再処理）。候補以外の献立には「在庫未確認」の印を付ける
+//  1. 管理画面に「🧊 家にある材料」を追加。品名（一覧から選ぶか書く）・数と単位・期限（任意）で家に残っている材料を登録できる
+//  2. 買い物リスト（手配チェック）で、家にある材料の分を差し引いて「足りる／あと○買う」を表示。今週以降の週を保存すると、使う分を自動で減らす
+//  3. 金曜の献立案で家にある材料を使う案（pantry の印）を上に並べて「🧊 家にある材料」を表示。ノートPC向けの要約にも家の材料を載せる
 // 変更履歴（Changelog）
+// V2.77.0（2026-12-20 家にある材料）:
+//  [BZ-1] 管理画面に「🧊 家にある材料」画面を追加。品名は過去の献立・プリセットの材料名から選べ（無ければ書く）、量は数と単位（g・ml・個・本・袋など。kg→g、L→ml にそろえる）、期限は空でもよい。期限の近い順に並べ、期限切れ・期限が近い品に印を付ける。データは献立データ（menuApp_v4.pantry）に入れてWebへ保存
+//  [BZ-2] 買い物リストの各品に「🧊 家にある○で足ります（買わない）」「家に○あり → あと○買う」「単位が違うため差し引いていません」を表示（品名と単位が同じ物だけ差し引く）
+//  [BZ-3] 必要な量は献立の材料（調整後の分量を優先）、副菜の材料、サラダ（日数÷1個で作れる日数の切り上げ）から計算。単位がそろわない品は差し引かない
+//  [BZ-4] 今週以降の週を「💾 保存する」と、使う分を期限の近い物から家の材料より差し引き、週ごとに記録する。保存し直した時は前回分を戻してから計算し直すので二重に引かない。週の削除・日付の変更でも戻す
+//  [BZ-5] menuapp-recent.json に pantry（家にある材料の今の量）を追加し、shopWeeks の各品に home（have・buy・covered・unitMismatch）を付ける
+//  [BZ-7] 献立のWeb送信を1件ずつ順番に行い、家にある材料の遅れて送る分は週の保存にまとめる。画面を閉じる時はすぐ送り、送れていない時は「Web未保存」を表示
+//  [BZ-8] 今週は今日以降の曜日の分だけ差し引く・戻す（過ぎた曜日はもう使ったため戻さない）。過去の週の削除では戻さない。期限が使う日より前の品は使わない（買い物リストには「期限切れのため使っていません」）
+//  [BZ-9] 分量の「1と1/2個」「約300g」「2〜3個」、単位の大文字（KG・ML）を読む。量の欄は「1/2」「1と1/2」も可。量の書かれていない使い道がある品は「買うかどうか確かめて」と表示（買わないとは言わない）
+//  [BZ-10] 週の画面で分量を直した時も差し引きを計算し直す。家にある材料の画面に「🔁 今週以降の献立で計算し直す」。手配チェックの進み具合は、家の分で足りる品も済みとして数える
+//  [BZ-6] 候補の主菜・副菜・サラダに pantry（使う家の材料の品名の配列）を受け付け、カードに「🧊 家にある材料」を表示。主菜は家の材料を使う案を上に、副菜・サラダは量の合い方が同じなら家の材料を使う案を上に並べる
 // V2.76.0（2026-12-15）:
 //  [BY-1] 週の編集画面（新しい週を追加）から「今週買える魚」の欄と「📥 1週間分をまとめて取り込み」ボタン、その取り込み処理（parseWeekImport ほか）を削除。既存の週の availableFish は保存時にそのまま残す
 //  [BY-2] 別画面の「🗳 候補から選ぶ」を廃止し、週の編集画面の曜日タブ（調理ありの日）に「🗳 候補から選ぶ」を追加。主菜・母の魚・副菜・サラダを、名前・量の目安・調理時間・主な材料・在庫の同じ形のカードで表示し、タップで下の献立欄に入れる（もう一度押すと外す。献立欄は手で直せる）
@@ -675,7 +693,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.76.0';
+const APP_VERSION='V2.77.0';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -1461,6 +1479,7 @@ function render(){
   else if(p==='all-menus'){allMenusCat='すべて';renderAllMenus();}
   else if(p==='random-settings') renderRandomSettings();
   else if(p==='admin-cand-import') renderCandImport();
+  else if(p==='admin-pantry') renderAdminPantry();
 }
 
 function getWeekLabel(k){
@@ -1726,13 +1745,14 @@ function renderShopTab(weekData,weekKey){
     return '<p style="padding:20px;color:var(--gray);text-align:center">材料リストが登録されていません</p>';
   }
   const savedChecks=getShopChecks(weekKey);
+  const home=weekData.menus?pantryForWeek(weekKey,weekData.menus):{};
   let html='';
   weekData.shopping.forEach(cat=>{
     const items=cat.items.map(item=>{
       const st=savedChecks[item.id]||null;
       return `<div class="shop-item" style="cursor:default">
         <div style="flex:1"><div class="shop-item-name">${esc(item.name)}</div>
-          <div class="shop-item-detail">${esc(item.detail)}</div></div>
+          <div class="shop-item-detail">${esc(item.detail)}</div>${pantryNoteHtml(home[pantryKey(item.name)])}</div>
         ${shopBadge(st)}
       </div>`;
     }).join('');
@@ -2003,7 +2023,7 @@ function renderAdmin(){
 }
 
 function deleteWeek(k){
-  appConfirm(`${getWeekLabel(k)} を削除しますか？`,()=>{delete DB.weeks[k];saveData(DB);renderAdmin();});
+  appConfirm(`${getWeekLabel(k)} を削除しますか？`,()=>{delete DB.weeks[k];pantryRestoreWeek(k);saveData(DB);renderAdmin();});
 }
 
 let awDayState={day:'月',days:{}};
@@ -2090,8 +2110,9 @@ function renderAdminShopChecklist(){
     return;
   }
   const savedChecks=getShopChecks(k);
+  const home=pantryForWeek(k,weekData.menus||{});
   const total=weekData.shopping.reduce((a,c)=>a+c.items.length,0);
-  const done=Object.values(savedChecks).filter(v=>v==='arranged'||v==='stocked').length;
+  const done=weekData.shopping.reduce((a,c)=>a+c.items.filter(it=>savedChecks[it.id]==='arranged'||savedChecks[it.id]==='stocked'||(home[pantryKey(it.name)]&&home[pantryKey(it.name)].covered)).length,0);
   const pct=total>0?Math.round(done/total*100):0;
   let html=`<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:8px">
     <button class="sides-toggle-btn" style="border:1px solid var(--amber);border-radius:8px;padding:6px 14px" onclick="renderAdminShopChecklist()">🔄 リロード</button>
@@ -2108,7 +2129,7 @@ function renderAdminShopChecklist(){
       const dayLinks=(item.days||[]).map(d=>`<button class="sides-toggle-btn" style="padding:2px 8px;font-size:11px" onclick="event.stopPropagation();goEditWeek('${k}','${d}')">✏️${d}</button>`).join('');
       return `<div class="shop-item" onclick="toggleShop('${k}','${jsArg(item.id)}');renderAdminShopChecklist();renderWeekContent()" style="cursor:pointer">
         <div style="flex:1"><div class="shop-item-name">${esc(item.name)}</div>
-          <div class="shop-item-detail">${esc(item.detail)}</div>
+          <div class="shop-item-detail">${esc(item.detail)}</div>${pantryNoteHtml(home[pantryKey(item.name)])}
           ${dayLinks?`<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">${dayLinks}</div>`:''}
         </div>
         ${shopBadge(st)}
@@ -2372,6 +2393,365 @@ function buildShoppingList(menus){
     .filter(c=>c.items.length>0);
 }
 
+// ---------- 家にある材料（V2.77.0） ----------
+//  DB.pantry = { items:[{id,name,q,u,exp}], applied:{ 週キー:[{name,u,q,exp,d}] } }
+//  items＝今、家にある量。applied＝その週の献立で使う予定として、曜日ごとに差し引いた量（保存し直したら戻してから計算し直す）
+//  名前は「一覧から選び、無ければ書く」。差し引きは品名と単位が同じ物だけ。単位が違う物・量の書かれていない物は印だけ付ける
+//  過ぎた曜日の分は戻さない・引き直さない（もう料理して使ったため）。期限が使う日より前の品は使わない
+const PANTRY_UNITS=['g','ml','個','本','枚','袋','パック','玉','切れ','尾','株','束','缶','丁','合'];
+const PANTRY_EPS=1e-6;
+function pantryR(v){return Math.round(v*1e6)/1e6;}
+function pantryDB(){
+  if(!DB.pantry||typeof DB.pantry!=='object')DB.pantry={items:[],applied:{}};
+  if(!Array.isArray(DB.pantry.items))DB.pantry.items=[];
+  if(!DB.pantry.applied||typeof DB.pantry.applied!=='object')DB.pantry.applied={};
+  return DB.pantry;
+}
+function pantryKey(n){return String(n==null?'':n).normalize('NFKC').replace(/\s+/g,'').trim();}
+function pantryNewId(){return 'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
+// 単位をそろえる（kg→g、L・cc→ml など）。{u,mul}、使えない単位は null
+function pantryUnit(u){
+  u=String(u==null?'':u).normalize('NFKC').trim();
+  if(!u)return null;
+  if(/^[A-Za-z]+$/.test(u))u=u.toLowerCase();
+  const T={'g':['g',1],'グラム':['g',1],'kg':['g',1000],'キロ':['g',1000],'ml':['ml',1],'cc':['ml',1],'l':['ml',1000],'リットル':['ml',1000],
+    '個':['個',1],'コ':['個',1],'ケ':['個',1],'本':['本',1],'枚':['枚',1],'袋':['袋',1],'パック':['パック',1],'p':['パック',1],'玉':['玉',1],
+    '切れ':['切れ',1],'切':['切れ',1],'尾':['尾',1],'株':['株',1],'束':['束',1],'缶':['缶',1],'丁':['丁',1],'合':['合',1]};
+  const t=T[u];
+  return t?{u:t[0],mul:t[1]}:null;
+}
+// 数の部分（「2」「1.5」「1/2」「1と1/2」）を読む。読めなければ null
+function pantryNum(s){
+  s=String(s==null?'':s).normalize('NFKC').trim();
+  let m=s.match(/^(\d+)と(\d+)\/(\d+)$/);
+  if(m)return parseInt(m[1],10)+parseInt(m[2],10)/parseInt(m[3],10);
+  m=s.match(/^(\d+(?:\.\d+)?)(?:\/(\d+))?$/);
+  if(!m)return null;
+  return m[2]?parseFloat(m[1])/parseFloat(m[2]):parseFloat(m[1]);
+}
+// 分量の文字列（例「300g」「1/2個（100g）」「1と1/2個」「約300g」「2〜3個」）から {q,u}。読めなければ null
+function pantryParse(s){
+  s=String(s==null?'':s).normalize('NFKC').trim().replace(/^(約|およそ)/,'');
+  const NUM='(\\d+と\\d+\\/\\d+|\\d+(?:\\.\\d+)?(?:\\/\\d+)?)';
+  const m=s.match(new RegExp('^'+NUM+'(?:\\s*[〜~\\-ー]\\s*'+NUM+')?\\s*([^\\d\\s(（、,・]+)'));
+  if(!m)return null;
+  const q=pantryNum(m[2]||m[1]);
+  const un=pantryUnit(m[3]);
+  if(!un||!(q>0))return null;
+  return {q:pantryR(q*un.mul),u:un.u};
+}
+function pantryFmt(q,u){return _fmtNum(Math.round(q*100)/100)+u;}
+function pantryDayDate(weekKey,d){
+  const t=new Date(weekKey+'T00:00:00');t.setDate(t.getDate()+DAYS.indexOf(d));
+  const p=n=>String(n).padStart(2,'0');
+  return `${t.getFullYear()}-${p(t.getMonth()+1)}-${p(t.getDate())}`;
+}
+function pantryTodayStr(){const t=new Date();const p=n=>String(n).padStart(2,'0');return `${t.getFullYear()}-${p(t.getMonth()+1)}-${p(t.getDate())}`;}
+// 差し引きを戻したり引き直したりしてよい曜日（来週以降は全曜日、今週は今日以降、過去の週は無し）
+function pantryOpenDays(weekKey){
+  const today=pantryTodayStr();
+  return DAYS.filter(d=>pantryDayDate(weekKey,d)>=today);
+}
+// その週の献立で使う量を品名ごとに集める。days を渡すとその曜日だけ。perDay=true ならサラダを1日あたりで数える
+//  q=読めた量の合計（単位がそろう時）、partial=量の書かれていない使い道がある、mixed=単位がそろわない
+function pantryNeeds(menus,days,perDay){
+  const map={};
+  const use=days||DAYS;
+  const add=(name,amt,d)=>{
+    const k=pantryKey(name);if(!k)return;
+    const e=map[k]||(map[k]={name:String(name).trim(),parts:[],days:[]});
+    e.parts.push(amt);
+    if(d&&!e.days.includes(d))e.days.push(d);
+  };
+  const salad={};
+  use.forEach(d=>{
+    const day=menus&&menus[d];
+    if(!day||!day.cooking)return;
+    (day.dishes||[]).forEach(dish=>{
+      const p=getPersonCount(dish.target);
+      const ings=(dish.ingredients||[]).filter(i=>i.n&&i.n.trim());
+      if(!ings.length&&dish.menu&&dish.menu.trim())add(dish.menu,'',d);
+      ings.forEach(i=>add(i.n,i.adj!=null?i.adj:getIngAmount(i,p),d));
+    });
+    (day.sides||[]).forEach(s=>{
+      if(!s||!s.name||!s.name.trim())return;
+      if(s.type!=='サラダ'&&Array.isArray(s.ingredients)&&s.ingredients.some(i=>i&&i.n&&String(i.n).trim())){
+        s.ingredients.filter(i=>i&&i.n&&String(i.n).trim()).forEach(i=>add(i.n,i.a||'',d));
+      }else if(s.type==='サラダ'){
+        const k=pantryKey(s.name);
+        const o=salad[k]||(salad[k]={name:s.name.trim(),days:[],per:parseInt(s.perItem,10)||0,unit:s.unit||'個'});
+        if(!o.days.includes(d))o.days.push(d);
+      }else add(s.name,'',d);
+    });
+  });
+  // サラダは「付けた日数÷1個で作れる日数」を切り上げた個数（1日あたりで数える時は 1÷作れる日数）
+  Object.values(salad).forEach(o=>{
+    if(o.per>=1)add(o.name,perDay?(_fmtNum(1/o.per)+o.unit):(Math.ceil(o.days.length/o.per)+o.unit),'');
+    else add(o.name,'','');
+    const e=map[pantryKey(o.name)];
+    o.days.forEach(d=>{if(!e.days.includes(d))e.days.push(d);});
+  });
+  Object.values(map).forEach(e=>{
+    const ps=e.parts.map(pantryParse);
+    const ok=ps.filter(Boolean);
+    e.partial=ok.length<ps.length;
+    e.mixed=ok.length>0&&!ok.every(p=>p.u===ok[0].u);
+    if(ok.length&&!e.mixed){e.q=pantryR(ok.reduce((a,p)=>a+p.q,0));e.u=ok[0].u;}
+    else{e.q=null;e.u='';}
+  });
+  return map;
+}
+// その週に使える家の材料（今ある量＋その週の分として差し引き済みの量）。期限が minDate より前の品は expired に分ける
+function pantryAvail(weekKey,pd,minDate){
+  pd=pd||pantryDB();
+  const out={},expired={};
+  const push=(x,isItem)=>{
+    const k=pantryKey(x.name);if(!k||!(x.q>PANTRY_EPS))return;
+    if(isItem&&minDate&&x.exp&&x.exp<minDate){(expired[k]=expired[k]||[]).push({u:x.u,q:x.q,exp:x.exp});return;}
+    (out[k]=out[k]||[]).push({u:x.u,q:x.q,exp:x.exp||''});
+  };
+  (pd.items||[]).forEach(x=>push(x,true));
+  ((pd.applied||{})[weekKey]||[]).forEach(x=>push(x,false));
+  return {out,expired};
+}
+function pantrySumText(list){const byU={};list.forEach(x=>{byU[x.u]=pantryR((byU[x.u]||0)+x.q);});return Object.entries(byU).map(([u,q])=>pantryFmt(q,u)).join('・');}
+// 買い物リストに付ける「家にある」の情報。品名ごとに {have,need,buy,covered,mismatch,partial,expired}
+function pantryForWeek(weekKey,menus,pd){
+  const needs=pantryNeeds(menus);
+  const {out:av,expired}=pantryAvail(weekKey,pd,pantryTodayStr());
+  const res={};
+  Object.entries(needs).forEach(([k,n])=>{
+    const list=av[k];
+    if(!list||!list.length){
+      if(expired[k])res[k]={have:pantrySumText(expired[k]),need:'',buy:'',covered:false,mismatch:false,partial:false,expired:true};
+      return;
+    }
+    const same=n.q!=null?list.filter(x=>x.u===n.u):[];
+    if(same.length){
+      const have=pantryR(same.reduce((a,x)=>a+x.q,0));
+      const buy=pantryR(Math.max(0,n.q-have));
+      const enough=buy<=PANTRY_EPS;
+      res[k]={have:pantryFmt(have,n.u),need:pantryFmt(n.q,n.u),buy:enough?'':pantryFmt(buy,n.u),covered:enough&&!n.partial,mismatch:false,partial:!!n.partial,expired:false};
+    }else{
+      res[k]={have:pantrySumText(list),need:'',buy:'',covered:false,mismatch:!!(n.mixed||(n.q!=null)),partial:!n.mixed&&n.q==null,expired:false};
+    }
+  });
+  return res;
+}
+// Webへ送る内容（db）の家の材料で計算する版
+function pantryForWeekDB(db,weekKey,menus){
+  const pd=(db&&db.pantry)||{};
+  return pantryForWeek(weekKey,menus,{items:Array.isArray(pd.items)?pd.items:[],applied:(pd.applied&&typeof pd.applied==='object')?pd.applied:{}});
+}
+function pantryNoteHtml(info){
+  if(!info)return '';
+  let t,c='#1565C0';
+  if(info.expired){t=`🧊 家に ${esc(info.have)} ありますが、期限切れのため使っていません`;c='var(--red)';}
+  else if(info.mismatch)t=`🧊 家に ${esc(info.have)} あり（単位が違うため差し引いていません）`;
+  else if(info.partial)t=`🧊 家に ${esc(info.have)} あり（量の書かれていない使い道があるため、買うかどうか確かめてください）`+(info.buy?`。書かれている分だけなら、あと ${esc(info.buy)}`:'');
+  else if(info.covered){t=`🧊 家にある ${esc(info.have)} で足ります（買わない）`;c='var(--green)';}
+  else t=`🧊 家に ${esc(info.have)} あり → あと ${esc(info.buy)} 買う`;
+  return `<div style="font-size:13px;font-weight:700;color:${c};margin-top:2px">${t}</div>`;
+}
+// 以前にその週の分として差し引いた量を、家の材料に戻す（戻してよい曜日の分だけ。days を省くと今日以降の曜日）
+function pantryRestoreWeek(weekKey,days){
+  const pd=pantryDB();
+  const list=pd.applied[weekKey]||[];
+  if(!list.length)return;
+  const open=days||pantryOpenDays(weekKey);
+  const keep=[];
+  list.forEach(a=>{
+    if(a.d&&!open.includes(a.d)){keep.push(a);return;}
+    const k=pantryKey(a.name);
+    const it=pd.items.find(x=>pantryKey(x.name)===k&&x.u===a.u&&(x.exp||'')===(a.exp||''));
+    if(it)it.q=pantryR(it.q+a.q);
+    else pd.items.push({id:pantryNewId(),name:a.name,q:a.q,u:a.u,exp:a.exp||''});
+  });
+  if(keep.length)pd.applied[weekKey]=keep;else delete pd.applied[weekKey];
+}
+// 献立を保存した時：今日以降の曜日に使う分を、曜日の早い順・期限の近い物から家の材料より差し引く
+//  保存し直した時は、その曜日の前回分を戻してから計算し直すので二重に引かない。期限が使う日より前の品は使わない
+function pantryApplyWeek(weekKey,menus){
+  const pd=pantryDB();
+  const open=pantryOpenDays(weekKey);
+  if(!open.length)return [];
+  if(!pd.items.length&&!(pd.applied[weekKey]||[]).length)return [];
+  pantryRestoreWeek(weekKey,open);
+  const used=[];
+  open.forEach(d=>{
+    const date=pantryDayDate(weekKey,d);
+    Object.entries(pantryNeeds(menus,[d],true)).forEach(([k,n])=>{
+      if(n.q==null||!(n.q>PANTRY_EPS))return;
+      let rest=n.q;
+      pd.items.filter(x=>pantryKey(x.name)===k&&x.u===n.u&&x.q>PANTRY_EPS&&!(x.exp&&x.exp<date))
+        .sort((a,b)=>(a.exp||'9999')<(b.exp||'9999')?-1:(a.exp||'9999')>(b.exp||'9999')?1:0)
+        .forEach(x=>{
+          if(rest<=PANTRY_EPS)return;
+          const q=pantryR(Math.min(x.q,rest));
+          x.q=pantryR(x.q-q);rest=pantryR(rest-q);
+          used.push({name:x.name,u:x.u,q,exp:x.exp||'',d});
+        });
+    });
+  });
+  pd.items=pd.items.filter(x=>x.q>PANTRY_EPS);
+  const all=(pd.applied[weekKey]||[]).concat(used);
+  if(all.length)pd.applied[weekKey]=all;
+  // 古い週の記録は8週分だけ残す
+  Object.keys(pd.applied).sort().reverse().slice(8).forEach(w=>delete pd.applied[w]);
+  return used;
+}
+// 今週以降の登録済みの週を、今の家の材料で計算し直す
+function pantryReapplyAll(){
+  const mon=candThisMonday();
+  let n=0;
+  Object.keys(DB.weeks||{}).filter(k=>k>=mon).sort().forEach(k=>{const w=DB.weeks[k];if(w&&w.menus){pantryApplyWeek(k,w.menus);n++;}});
+  return n;
+}
+// 品名の一覧（過去の献立・プリセットの材料名、副菜の材料名、サラダ名）
+function pantryNameList(){
+  const s=new Set();
+  const addN=n=>{n=String(n||'').trim();if(n)s.add(n);};
+  Object.values(DB.weeks||{}).forEach(w=>DAYS.forEach(d=>{
+    const day=w.menus&&w.menus[d];if(!day)return;
+    (day.dishes||[]).forEach(x=>(x.ingredients||[]).forEach(i=>addN(i.n)));
+    (day.sides||[]).forEach(x=>{addN(x.name);(x.ingredients||[]).forEach(i=>addN(i&&i.n));});
+  }));
+  try{getLibraryBase().forEach(p=>(p.ingredients||[]).forEach(i=>addN(i.n)));}catch(e){}
+  pantryDB().items.forEach(x=>addN(x.name));
+  return [...s].sort((a,b)=>a.localeCompare(b,'ja'));
+}
+// 端末に保存し、少し待ってからWebへ送る（続けて入力した時にまとめて送るため）。送れるまで「Web未保存」の印を残す
+let _pantryPushTimer=null;
+function pantryPersist(){
+  try{localStorage.setItem('menuApp_v4',JSON.stringify(DB));}
+  catch(e){showRatingToast('⚠️ 保存失敗：ストレージ容量不足です');return;}
+  localStorage.setItem('menuApp_localUpdatedAt',new Date().toISOString());
+  localStorage.setItem('menuApp_pantryUnsent','1');
+  clearTimeout(_pantryPushTimer);
+  _pantryPushTimer=setTimeout(()=>{_pantryPushTimer=null;pushMenuToGist(false).then(()=>{if(state.page==='admin-pantry')renderAdminPantry();});},1500);
+}
+function pantryFlush(){
+  if(!_pantryPushTimer)return;
+  clearTimeout(_pantryPushTimer);_pantryPushTimer=null;
+  pushMenuToGist(false);
+}
+window.addEventListener('pagehide',pantryFlush);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')pantryFlush();});
+async function pantrySaveNow(){
+  clearTimeout(_pantryPushTimer);_pantryPushTimer=null;
+  try{localStorage.setItem('menuApp_v4',JSON.stringify(DB));}catch(e){showRatingToast('⚠️ 保存失敗：ストレージ容量不足です');return;}
+  localStorage.setItem('menuApp_localUpdatedAt',new Date().toISOString());
+  showRatingToast('⏳ Webに保存中...');
+  const ok=await pushMenuToGist(true);
+  if(ok)showRatingToast('✅ 家にある材料をWebに保存しました');
+  if(state.page==='admin-pantry')renderAdminPantry();
+}
+function pantryRecalc(){
+  appConfirm('今週以降の登録済みの献立で、家にある材料から使う分を計算し直します（過ぎた曜日の分はそのまま）。',()=>{
+    const n=pantryReapplyAll();
+    pantryPersist();renderAdminPantry();
+    showRatingToast(`🧊 ${n}週分を計算し直しました`);
+  });
+}
+function pantryAdd(){
+  const nm=(document.getElementById('pt-name').value||'').trim();
+  const q=pantryNum(document.getElementById('pt-q').value);
+  const un=pantryUnit(document.getElementById('pt-u').value);
+  const exp=(document.getElementById('pt-exp').value||'').trim();
+  if(!nm){showRatingToast('品名を入れてください');return;}
+  if(!(q>0)){showRatingToast('量は数で入れてください（例：2、1.5、1/2）');return;}
+  if(!un){showRatingToast('単位を一覧から選んでください（g・ml・個・本など）');return;}
+  const pd=pantryDB();
+  const k=pantryKey(nm);
+  const qq=pantryR(q*un.mul);
+  const same=pd.items.find(x=>pantryKey(x.name)===k&&x.u===un.u&&(x.exp||'')===exp);
+  if(same)same.q=pantryR(same.q+qq);
+  else pd.items.push({id:pantryNewId(),name:nm,q:qq,u:un.u,exp});
+  pantryPersist();
+  renderAdminPantry();
+  showRatingToast(`🧊 ${nm} ${pantryFmt(qq,un.u)} を入れました`);
+}
+// 同じ品名・単位・期限の行を1つにまとめる
+function pantryMerge(){
+  const pd=pantryDB(),map={},out=[];
+  pd.items.forEach(x=>{const k=pantryKey(x.name)+'|'+x.u+'|'+(x.exp||'');if(map[k]){map[k].q=pantryR(map[k].q+x.q);}else{map[k]=x;out.push(x);}});
+  pd.items=out.filter(x=>x.q>PANTRY_EPS);
+}
+function pantryEditQ(id,v){
+  const it=pantryDB().items.find(x=>x.id===id);if(!it)return;
+  const q=pantryNum(v);
+  if(q==null||!(q>=0)){showRatingToast('量は数で入れてください（例：2、1.5、1/2）');renderAdminPantry();return;}
+  it.q=pantryR(q);
+  pantryMerge();
+  pantryPersist();renderAdminPantry();
+}
+function pantryEditExp(id,v){
+  const it=pantryDB().items.find(x=>x.id===id);if(!it)return;
+  it.exp=String(v||'').trim();
+  pantryMerge();
+  pantryPersist();renderAdminPantry();
+}
+function pantryRemove(id){
+  const it=pantryDB().items.find(x=>x.id===id);if(!it)return;
+  appConfirm(`「${esc(it.name)} ${esc(pantryFmt(it.q,it.u))}」を家にある材料から外しますか？`,()=>{
+    pantryDB().items=pantryDB().items.filter(x=>x.id!==id);
+    pantryPersist();renderAdminPantry();
+  });
+}
+function renderAdminPantry(){
+  const el=document.getElementById('admin-pantry-content');
+  if(!el)return;
+  const pd=pantryDB();
+  const today=pantryTodayStr();
+  const soon=(()=>{const t=new Date();t.setDate(t.getDate()+3);const p=n=>String(n).padStart(2,'0');return `${t.getFullYear()}-${p(t.getMonth()+1)}-${p(t.getDate())}`;})();
+  const mon=candThisMonday();
+  // 今日以降の献立で使う予定の量（品名＋単位ごと）
+  const plan={};
+  Object.entries(pd.applied).filter(([w])=>w>=mon).forEach(([w,list])=>list.forEach(a=>{
+    if(a.d&&pantryDayDate(w,a.d)<today)return;
+    const k=pantryKey(a.name)+'|'+a.u;(plan[k]=plan[k]||[]).push(`${getWeekLabel(w)}${a.d?'の'+a.d:''}で${pantryFmt(a.q,a.u)}`);
+  }));
+  const names=pantryNameList();
+  let html='';
+  if(localStorage.getItem('menuApp_pantryUnsent'))html+=`<div class="admin-card" style="border-left:4px solid var(--red);font-size:13px">⚠️ まだWebに保存されていない変更があります。下の「💾 保存する」を押してください。</div>`;
+  html+=`<p style="font-size:13px;color:var(--gray);margin-bottom:10px">家に残っている材料を入れると、金曜の献立案で各曜日2〜3案をその材料を使う案にし、買い物リストからも差し引きます。今週以降の献立を保存すると、使う分をここから自動で減らします（品名と単位が同じ物だけ。過ぎた曜日の分はそのまま）。</p>
+  <div class="admin-card">
+    <div class="form-group"><label class="form-label">品名（一覧から選ぶか、書く）</label><input class="form-input" id="pt-name" list="pt-names" placeholder="例：玉ねぎ"></div>
+    <datalist id="pt-names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
+    <div style="display:flex;gap:8px">
+      <div class="form-group" style="flex:1"><label class="form-label">量</label><input class="form-input" id="pt-q" inputmode="decimal" placeholder="例：2"></div>
+      <div class="form-group" style="flex:1"><label class="form-label">単位</label><input class="form-input" id="pt-u" list="pt-units" placeholder="例：個"></div>
+    </div>
+    <datalist id="pt-units">${PANTRY_UNITS.map(u=>`<option value="${u}">`).join('')}</datalist>
+    <div class="form-group"><label class="form-label">期限（空でもよい）</label><input class="form-input" type="date" id="pt-exp"></div>
+    <button class="btn-primary" onclick="pantryAdd()">＋ 追加する</button>
+  </div>`;
+  const items=pd.items.slice().sort((a,b)=>{const ea=a.exp||'9999',eb=b.exp||'9999';return ea<eb?-1:ea>eb?1:a.name.localeCompare(b.name,'ja');});
+  html+=`<div class="section-title">家にある材料（${items.length}品）</div>`;
+  if(!items.length)html+=`<p style="color:var(--gray);font-size:14px">まだ登録されていません</p>`;
+  items.forEach(x=>{
+    const ex=x.exp||'';
+    const expHtml=!ex?'<span style="font-size:12px;color:var(--gray)">期限なし</span>'
+      :ex<today?`<span style="font-size:12px;font-weight:800;color:#fff;background:var(--red);border-radius:6px;padding:1px 6px">期限切れ ${esc(ex)}</span>`
+      :ex<=soon?`<span style="font-size:12px;font-weight:800;color:var(--amber)">期限が近い ${esc(ex)}</span>`
+      :`<span style="font-size:12px;color:var(--gray)">期限 ${esc(ex)}</span>`;
+    const pl=plan[pantryKey(x.name)+'|'+x.u];
+    html+=`<div class="admin-card" style="padding:10px 12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${esc(x.name)}</b>${expHtml}</div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+        <input class="form-input" style="flex:1" inputmode="decimal" value="${esc(_fmtNum(Math.round(x.q*100)/100))}" onchange="pantryEditQ('${jsArg(x.id)}',this.value)">
+        <span style="font-weight:700">${esc(x.u)}</span>
+        <input class="form-input" style="flex:1.4" type="date" value="${esc(ex)}" onchange="pantryEditExp('${jsArg(x.id)}',this.value)">
+        <button class="btn-danger" onclick="pantryRemove('${jsArg(x.id)}')">外す</button>
+      </div>
+      ${pl?`<div style="font-size:12px;color:var(--gray);margin-top:4px">献立で使う予定として差し引き済み：${pl.map(esc).join('、')}</div>`:''}
+    </div>`;
+  });
+  html+=`<button class="btn-secondary" style="margin-top:8px" onclick="pantryRecalc()">🔁 今週以降の献立で計算し直す</button>`;
+  html+=`<button class="btn-primary" style="margin-top:8px" onclick="pantrySaveNow()">💾 保存する</button>`;
+  el.innerHTML=html;
+}
+
 let awSaving=false;
 function saveAdminWeek(){
   // ★V2.76.0 BY-8：保存中にもう一度押しても、保存と決定の記録を二重に走らせない
@@ -2389,12 +2769,18 @@ function saveAdminWeek(){
   const isNew=!state.editingWeekKey||state.editingWeekKey!==weekKey;
   const doSave=async()=>{
     if(awSaving)return;
+    // ★V2.77.0：家にある材料の遅れて送る分も、この保存にまとめて送る
+    clearTimeout(_pantryPushTimer);_pantryPushTimer=null;
     // ★V2.76.0 BY-8：保存した時点の写しで決定を記録する（通信中に画面を直しても、Webの献立と記録がずれない）
     const snap=JSON.parse(JSON.stringify(menus));
     DB.weeks[weekKey]={menus,shopping:buildShoppingList(menus),availableFish};
     if(state.editingWeekKey&&state.editingWeekKey!==weekKey){
       delete DB.weeks[state.editingWeekKey];
+      // ★V2.77.0：週の日付を変えた時は、元の週で差し引いた家の材料を戻す
+      pantryRestoreWeek(state.editingWeekKey);
     }
+    // ★V2.77.0 BZ-4：今週以降の週を保存したら、使う分を家にある材料から差し引く（保存し直しても二重に引かない）
+    const pantryUsed=weekKey>=candThisMonday()?pantryApplyWeek(weekKey,menus):[];
     state.editingWeekKey=weekKey;
     try{localStorage.setItem('menuApp_v4',JSON.stringify(DB));}
     catch(e){showRatingToast('⚠️ 保存失敗：ストレージ容量不足です');return;}
@@ -2413,7 +2799,7 @@ function saveAdminWeek(){
       else if(r==='replaced')candAlert('⚠️ 献立はWebに保存しましたが、その間にノートPCが候補を入れ直していたため、決定は記録していません。候補を見直してから、もう一度「💾 保存する」を押してください。');
       else candAlert('⚠️ 献立はWebに保存しましたが、決定の記録に失敗しました（'+esc(r)+'）。もう一度「💾 保存する」を押してください。');
       if(state.page==='admin-week'&&adminWeekTab==='menu'&&!awTyping())renderAdminDayContent();
-    }else if(ok)showRatingToast('✅ Webに保存しました');
+    }else if(ok)showRatingToast('✅ Webに保存しました'+(pantryUsed.length?'（家にある材料から使う分を差し引きました）':''));
     // 失敗時はwriteGist内で理由付きのトーストが既に表示される
     renderAdminShopChecklist();
   };
@@ -2732,6 +3118,8 @@ function editIngAmt(weekKey,day,dishIdx,ingIdx){
   if(val.trim()===''){delete ing.adj;}
   else{ing.adj=val.trim();}
   week.shopping=buildShoppingList(week.menus);
+  // ★V2.77.0：今週以降の週は、家にある材料の差し引きも計算し直す
+  if(weekKey>=candThisMonday())pantryApplyWeek(weekKey,week.menus);
   saveData(DB);
   renderWeekContent();
 }
@@ -4081,7 +4469,9 @@ function buildRecentSummary(db,shopChecks){
   const bytes=o=>new TextEncoder().encode(JSON.stringify(o)).length;
   // ★V2.74.0：今週以降の買い物リストと手配チェックの状態（削減対象外）
   const shopWeeks=buildRecentShopWeeks(db,shopChecks||{});
-  const withShop=o=>{o.shopWeeks=shopWeeks;return o;};
+  // ★V2.77.0 BZ-5：家にある材料（今ある量。金曜の献立案づくりが読む）
+  const pantry=((db&&db.pantry&&db.pantry.items)||[]).filter(x=>x&&x.q>0).map(x=>({name:x.name,qty:Math.round(x.q*100)/100,unit:x.u,exp:x.exp||''}));
+  const withShop=o=>{o.shopWeeks=shopWeeks;o.pantry=pantry;return o;};
   let s=withShop(_buildRecentSummary(db,6,null));
   if(bytes(s)<=LIMIT)return s;
   for(let w=6;w>=1;w--){
@@ -4114,12 +4504,17 @@ function buildRecentShopWeeks(db,shopChecks){
       (day.dishes||[]).forEach(x=>{if(x.menu&&x.menu.trim()&&!(x.ingredients||[]).some(i=>i.n&&i.n.trim()))menuOnly.add(x.menu.trim());});
     });
     const start=new Date(k+'T00:00:00');
+    // ★V2.77.0 BZ-5：家にある材料で足りるか（home）。covered=買わない、buy=買う量
+    const homeMap=w.menus?pantryForWeekDB(db,k,menus):{};
     const usedFromToday=days=>(days||[]).some(d=>{const dt=new Date(start);dt.setDate(dt.getDate()+DAYS.indexOf(d));return dt>=today;});
     const items=[];
     shopping.forEach(cat=>(cat.items||[]).forEach(it=>{
       if(!usedFromToday(it.days))return;
       const kind=sideNames.has(it.id)?'side':(menuOnly.has(it.id)?'menu':'ingredient');
-      items.push({name:it.name,kind,category:cat.category,amount:it.detail||'',days:it.days||[],status:STATUS[checks[it.id]]||'未設定'});
+      const o={name:it.name,kind,category:cat.category,amount:it.detail||'',days:it.days||[],status:STATUS[checks[it.id]]||'未設定'};
+      const h=homeMap[pantryKey(it.name)];
+      if(h)o.home={have:h.have,buy:h.buy,covered:h.covered,unitMismatch:h.mismatch};
+      items.push(o);
     }));
     if(items.length)out.push({week:k,items});
   });
@@ -4130,7 +4525,7 @@ function _buildRecentSummary(db,weekCount,maxIngs){
   const keys=Object.keys(weeks).sort((a,b)=>a<b?1:-1).slice(0,weekCount);
   return {
     generatedAt:new Date().toISOString(),
-    note:`直近${keys.length}週分の献立サマリー（週キーは月曜日の日付、新しい順）。days=主菜、sides=副菜・サラダ（料理名のみ）。分量は含まない。今週以降の買い物リストと手配チェックの状態はトップのshopWeeks`,
+    note:`直近${keys.length}週分の献立サマリー（週キーは月曜日の日付、新しい順）。days=主菜、sides=副菜・サラダ（料理名のみ）。分量は含まない。今週以降の買い物リストと手配チェックの状態はトップのshopWeeks（各品のhome=家にある材料で足りるか）。家にある材料はトップのpantry`,
     weeks:keys.map(k=>{
       const days={};
       const sides={};
@@ -4178,7 +4573,14 @@ async function writeGist(payload,notify){
     return true;
   }catch(e){console.warn('Gist push failed',e);if(notify)showRatingToast('⚠️ Web保存エラー：ネットワークを確認してください');return false;}
 }
-async function pushMenuToGist(notify){
+// ★V2.77.0 BZ-7：献立の送信は1件ずつ順番に行う（同時に走って古い内容が後から届くのを防ぐ）。送れたら「Web未保存」の印を消す
+let _menuPushChain=Promise.resolve();
+function pushMenuToGist(notify){
+  const run=_menuPushChain.then(()=>_pushMenuToGistNow(notify)).then(ok=>{if(ok)localStorage.removeItem('menuApp_pantryUnsent');return ok;},()=>false);
+  _menuPushChain=run.catch(()=>{});
+  return run;
+}
+async function _pushMenuToGistNow(notify){
   // ★S-2修正：献立の書込は管理者端末のみ。権限・PATが無い端末は警告なしでスキップする
   if(getRole()!=='admin'){if(notify)showRatingToast('⚠️ 管理者権限がないためWebに保存されません');return false;}
   if(!localStorage.getItem('menuApp_gistPat')){if(notify)showRatingToast('⚠️ PAT未設定のためWebに保存されません（設定画面で入力してください）');return false;}
@@ -4333,19 +4735,26 @@ function candNormalize(o){
       x.vol=candVolNorm(m.vol);
       x.target=T(m.target);
       if(m.salad===false)x.salad=false;
+      candPantryNorm(m,x);
       x.ingredients=(m.ingredients||[]).map(i=>{const y={n:S(i.n).trim(),a:S(i.a).trim()};if(i.item!=null&&S(i.item).trim())y.item=S(i.item).trim();return y;});
       return x;
     });
     const ING=list=>(Array.isArray(list)?list:[]).map(i=>{const y={n:S(i&&i.n).trim(),a:S(i&&i.a).trim()};if(i&&i.item!=null&&S(i.item).trim())y.item=S(i.item).trim();return y;}).filter(i=>i.n);
-    day.sides=day.sides.map(v=>{const x={};['id','name','search','time','note','stock'].forEach(k=>x[k]=S(v[k]).trim());x.vol=candVolNorm(v.vol);const ig=ING(v.ingredients);if(ig.length)x.ingredients=ig;return x;});
+    day.sides=day.sides.map(v=>{const x={};['id','name','search','time','note','stock'].forEach(k=>x[k]=S(v[k]).trim());x.vol=candVolNorm(v.vol);const ig=ING(v.ingredients);if(ig.length)x.ingredients=ig;candPantryNorm(v,x);return x;});
     if(Array.isArray(day.mother))day.mother=day.mother.map(v=>{const x={};['id','name','search','protein','amount','time','note','stock'].forEach(k=>x[k]=S(v[k]).trim());return x;});
     else delete day.mother;
     // ★V2.76.0：サラダは複数案（salads）。以前の形 salad{ok…} は1案に直す
     const src=Array.isArray(day.salads)?day.salads:((day.salad&&day.salad.ok)?[Object.assign({id:'SL1'},day.salad)]:[]);
-    day.salads=src.map(v=>{const per=parseInt(v.days_per_item,10);const x={};['id','name','search','time','note','stock'].forEach(k=>x[k]=S(v[k]).trim());x.vol=candVolNorm(v.vol);x.days_per_item=(per>=1&&per<=4)?per:2;x.unit=S(v.unit).trim()||'個';return x;});
+    day.salads=src.map(v=>{const per=parseInt(v.days_per_item,10);const x={};['id','name','search','time','note','stock'].forEach(k=>x[k]=S(v[k]).trim());x.vol=candVolNorm(v.vol);x.days_per_item=(per>=1&&per<=4)?per:2;x.unit=S(v.unit).trim()||'個';candPantryNorm(v,x);return x;});
     delete day.salad;
   });
   return o;
+}
+// ★V2.77.0 BZ-6：案が家にある材料を使う時の印（pantry:["玉ねぎ",…]、true も可）
+function candPantryNorm(src,x){
+  const v=src&&src.pantry;
+  if(v===true)x.pantry=['家にある材料'];
+  else if(Array.isArray(v)){const a=v.map(n=>String(n==null?'':n).trim()).filter(Boolean);if(a.length)x.pantry=[...new Set(a)];}
 }
 // 書き込み可能な端末か（管理者かつPAT設定済み）。不可なら理由を返す
 function candWriteBlocker(){
@@ -4408,6 +4817,7 @@ function candValidate(o){
     for(const [lab,arr,nameKey] of lists){
       const ids=new Set(),names=new Set();
       for(const x of arr){
+        if(x&&x.pantry!=null&&typeof x.pantry!=='boolean'&&!(Array.isArray(x.pantry)&&x.pantry.every(n=>typeof n==='string')))return `${d}曜の${lab} ${x.id||''} の pantry は品名の配列（例 ["玉ねぎ"]）にしてください`;
         if(!x||!str(x.id))return `${d}曜の${lab}に id の無い案があります`;
         if(ids.has(x.id))return `${d}曜の${lab}の id「${x.id}」が重複しています`;
         ids.add(x.id);
@@ -4655,10 +5065,11 @@ function candSaladEntry(sl){
   return {type:'サラダ',name:sl.name.trim(),search:(sl.search||sl.name).trim(),perItem:parseInt(sl.days_per_item,10)||2,unit:sl.unit||'個'};
 }
 // 量の釣り合う順に並べる（元の順は崩さない）。目安どおりのものに fit を付ける
+// ★V2.77.0 BZ-6：量の合い方が同じなら、家にある材料を使う案を上に
 function candSortByVol(list,ideal){
-  const arr=list.map((x,i)=>({x,i,v:candVolOf(x)}));
-  if(!ideal)return arr.map(o=>({x:o.x,fit:false}));
-  return arr.map(o=>({...o,dd:o.v?Math.abs(o.v-ideal):9})).sort((a,b)=>a.dd-b.dd||a.i-b.i).map(o=>({x:o.x,fit:o.dd===0}));
+  const arr=list.map((x,i)=>({x,i,v:candVolOf(x),h:(Array.isArray(x.pantry)&&x.pantry.length)?0:1}));
+  if(!ideal)return arr.sort((a,b)=>a.h-b.h||a.i-b.i).map(o=>({x:o.x,fit:false}));
+  return arr.map(o=>({...o,dd:o.v?Math.abs(o.v-ideal):9})).sort((a,b)=>a.dd-b.dd||a.h-b.h||a.i-b.i).map(o=>({x:o.x,fit:o.dd===0}));
 }
 function candCardAw(d,kind,x,selected,marks,fit){
   const stock=(x.stock||'').trim();
@@ -4669,12 +5080,13 @@ function candCardAw(d,kind,x,selected,marks,fit){
   const ings=(x.ingredients||[]).map(i=>i&&i.n?String(i.n).trim():'').filter(Boolean);
   const ingText=ings.length?ings.join('、'):((kind!=='main'&&x.search&&x.search!==x.name)?String(x.search):'');
   const fitHtml=fit?`<span style="font-size:12px;color:var(--green);font-weight:800;margin-left:6px">◎ 量が合う</span>`:'';
+  const homeHtml=(Array.isArray(x.pantry)&&x.pantry.length)?`<div style="font-size:12px;color:#1565C0;font-weight:800">🧊 家にある材料：${x.pantry.map(esc).join('、')}</div>`:'';
   const markHtml=marks.length?`<div style="font-size:12px;color:var(--amber);font-weight:700">${marks.map(esc).join(' ')}</div>`:'';
   return `<div onclick="awCandPick('${jsArg(d)}','${kind}','${jsArg(x.id)}')" style="cursor:pointer;background:${selected?'var(--amber-l)':'#fff'};border:2px solid ${selected?'var(--amber)':'var(--border)'};border-radius:var(--r);padding:10px 12px;margin-bottom:8px">
     <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><span style="font-weight:800;color:var(--navy)">${selected?'✅':'⬜'}</span><span style="font-weight:700">${esc(title)}</span>${fitHtml}</div>
     ${facts?`<div style="font-size:12px;color:var(--gray)">${facts}</div>`:''}
     ${ingText?`<div style="font-size:12px;color:var(--gray)">材料：${esc(ingText)}</div>`:''}
-    ${x.note?`<div style="font-size:12px">${esc(x.note)}</div>`:''}${stockHtml}${markHtml}
+    ${homeHtml}${x.note?`<div style="font-size:12px">${esc(x.note)}</div>`:''}${stockHtml}${markHtml}
   </div>`;
 }
 function renderAwCandBox(d){
@@ -4698,7 +5110,7 @@ function renderAwCandBox(d){
   html+=`<div style="font-size:12px;color:var(--gray);margin-bottom:6px">選んだものは下の献立欄に入ります（もう一度押すと外れます）。候補以外は、下の「🎲 ランダム」「📚 プリセット」や手入力でも入れられます（在庫未確認として扱います）。</div>`;
   if(mainSel&&mv)html+=`<div style="font-size:13px;margin-bottom:6px">主菜の量：<b>${esc(candVolNorm(mainSel.vol))}</b> → 量の合う副菜・サラダを上に並べています</div>`;
   html+=sec(`主菜（${mains.length}案）${mainSel?'：'+esc(mainSel.menu):''}`,!p.main,
-    mains.map(m=>candCardAw(d,'main',m,p.main===m.id,candMarks(c,picks,d,'main',m),false)).join(''));
+    candSortByVol(mains,0).map(o=>candCardAw(d,'main',o.x,p.main===o.x.id,candMarks(c,picks,d,'main',o.x),false)).join(''));
   if(mother.length){
     const moSel=p.mother?mother.find(x=>x.id===p.mother):null;
     html+=sec(`母の魚（${mother.length}案）${moSel?'：'+esc(moSel.name):''}`,!p.mother,
