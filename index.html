@@ -443,11 +443,14 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 // 変更内容（3行サマリ）
 //  1. 材料名を手で入力する欄（週の編集画面の主菜・副菜・サラダ、プリセットの編集）で、打ち始めると材料名の候補を出す
 //  2. 候補は「家にある材料」画面と同じ一覧（過去の献立・プリセットの材料名と家にある材料）。家にある品は上に「🧊」付きで出す（期限切れの品はその後ろ）
-//  3. 名前がそろうことで、買い物リストの家にある材料との照らし合わせが外れにくくなる
+//  3. 量の欄（週の編集の主菜・副菜・サラダ、プリセット編集、家にある材料）を押すと量の選択画面が開き、数（1未満は分数）と単位を選べる。一覧に無い量は手で入力できる
 // 変更履歴（Changelog）
-// V2.79.0（2026-12-20 材料名の候補）:
+// V2.79.0（2026-12-20 材料名の候補・量の選択）:
 //  [CB-1] ingNamesEnsure() を新設。画面に1つだけ datalist（id=ing-names）を置き、家にある材料（期限の近い順）→ pantryNameList() の残り（五十音順）の順に入れる
 //  [CB-2] 週の編集画面の主菜・副菜・サラダの材料名の欄と、プリセット編集の材料名の欄に list="ing-names" を付け、描き直すたびに候補を作り直す
+//  [CB-3] 量の選択画面（openAmtPicker）を新設。数は 1/8・1/4・1/3・1/2・2/3・3/4・1・1と1/2・2…500、単位は 個・本・玉・袋・パック・枚・切・尾・株・束・かけ・丁・缶・箱・g・ml・大さじ・小さじ。大さじ・小さじは「大さじ1」の順に書く。「適量」「少々」「空にする」と手入力の欄もある。決定で元の欄に書き、input・change を起こす（今までの保存処理をそのまま使う）
+//  [CB-5] レビュー指摘：プリセット編集より前に出す（z-index）、画面が描き直されたら探し直すか知らせる、画面を移る時に閉じる、1/8 を表示でも分数に、「1本半」「2〜3個」は読めない扱い、単位「切れ」、手入力欄の Enter で決定
+//  [CB-4] 量の欄は readonly にし、押すと選択画面を開く（キーボードは選択画面の手入力欄でだけ出る）。家にある材料の量は数だけを選ぶ（単位は別の欄）
 // V2.78.0（2026-12-20 副菜・サラダの入力欄）:
 //  [CA-1] renderSideEditBlock に「時間」「材料（材料名・量、✕で削除、＋ 材料追加）」「備考」を追加。材料名を書き換えた時は、その材料の商品名（item）を外す
 //  [CA-2] 副菜・サラダの名前を書き換えても ingredients を消さない（以前は名前を変えると材料が空になった）。📚 プリセットで選んだ時は、プリセットの内容に置き換える（材料・時間・備考も空になる）
@@ -1222,6 +1225,7 @@ let state={page:'top',weekKey:null,weekTab:'menu',weekDay:'月'};
 // ★V2.41.0新設：端末の戻るボタンでアプリ内の画面遷移を戻れるようにする
 let isPopStateNav=false;
 function go(page,opts={}){
+  if(typeof closeAmtPicker==='function')closeAmtPicker(); // ★V2.79.0：画面を移る時は量の選択画面を閉じる
   // ★V2.76.0 BY-12：廃止した画面（例：以前の「候補から選ぶ」）が履歴に残っていても落ちないよう、管理画面へ切り替える
   if(!document.getElementById('screen-'+page))page='admin';
   Object.assign(state,{page},opts);
@@ -2285,7 +2289,7 @@ function renderDishEditBlock(dish,di){
     const curVal=hasMulti?(ing[fieldKey]!=null?ing[fieldKey]:ing.a1):getIngAmount(ing,_p);
     return `<div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
     <input class="form-input" style="flex:2" placeholder="材料名" list="ing-names" autocomplete="off" value="${esc(ing.n)}" oninput="awDayState.days[awDayState.day].dishes[${di}].ingredients[${ii}].n=this.value">
-    <input class="form-input" style="flex:1" placeholder="${_p}人分の量" value="${esc(curVal)}" oninput="setAwIngAmount(${di},${ii},${_p},this.value)">
+    <input class="form-input" style="flex:1" placeholder="${_p}人分の量" value="${esc(curVal)}" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="setAwIngAmount(${di},${ii},${_p},this.value)">
     <button onclick="removeIngredient(${di},${ii})" title="この材料を削除" style="flex-shrink:0;background:none;border:1px solid var(--red);color:var(--red);border-radius:8px;width:32px;height:32px;font-size:16px;line-height:1;cursor:pointer">✕</button>
   </div>`;}).join('');
 
@@ -2335,7 +2339,7 @@ function renderSideEditBlock(s,si,num){
   const P=`awDayState.days[awDayState.day].sides[${si}]`;
   const ings=(Array.isArray(s.ingredients)?s.ingredients:[]).map((ing,ii)=>`<div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
     <input class="form-input" style="flex:2" placeholder="材料名" list="ing-names" autocomplete="off" value="${esc(String((ing&&ing.n)||''))}" oninput="const _i=${P}.ingredients[${ii}];if(_i){_i.n=this.value;delete _i.item}">
-    <input class="form-input" style="flex:1" placeholder="全員分の量" value="${esc(String((ing&&ing.a)||''))}" oninput="const _i=${P}.ingredients[${ii}];if(_i)_i.a=this.value">
+    <input class="form-input" style="flex:1" placeholder="全員分の量" value="${esc(String((ing&&ing.a)||''))}" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="const _i=${P}.ingredients[${ii}];if(_i)_i.a=this.value">
     <button onclick="removeSideIngredient(${si},${ii})" title="この材料を削除" style="flex-shrink:0;background:none;border:1px solid var(--red);color:var(--red);border-radius:8px;width:32px;height:32px;font-size:16px;line-height:1;cursor:pointer">✕</button>
   </div>`).join('');
   return `<div class="dish-edit-block" style="margin-bottom:10px">
@@ -2663,7 +2667,68 @@ function pantryReapplyAll(){
   Object.keys(DB.weeks||{}).filter(k=>k>=mon).sort().forEach(k=>{const w=DB.weeks[k];if(w&&w.menus){pantryApplyWeek(k,w.menus);n++;}});
   return n;
 }
-// 品名の一覧（過去の献立・プリセットの材料名、副菜の材料名、サラダ名）
+// ★V2.79.0 CB-3：量の選択画面。量の欄を押すと開き、数（1未満は分数）と単位を選ぶ。一覧に無い量は下の欄で手入力
+const AMT_NUMS=['1/8','1/4','1/3','1/2','2/3','3/4','1','1と1/2','2','2と1/2','3','4','5','6','8','10','50','100','150','200','250','300','400','500'];
+const AMT_UNITS=['個','本','玉','袋','パック','枚','切れ','尾','株','束','かけ','丁','缶','箱','g','ml','大さじ','小さじ'];
+const AMT_PRE=['大さじ','小さじ'];
+let _amtTarget=null,_amtNumOnly=false,_amtNum='',_amtUnit='';
+// 「1/2個」「大さじ1」「1と1/2本」を数と単位に分ける（読めない時は null）
+function amtSplit(v){
+  v=String(v||'').trim();if(!v)return {num:'',unit:''};
+  let m=v.match(/^(大さじ|小さじ)\s*([0-9０-９./と]+)$/);if(m)return {num:m[2],unit:m[1]};
+  m=v.match(/^([0-9０-９./と]+)\s*(.*)$/);if(m&&!/[0-9０-９半〜~～\-ー]/.test(m[2]))return {num:m[1],unit:m[2]};
+  return null;
+}
+function amtJoin(num,unit){
+  if(!num)return '';
+  if(_amtNumOnly)return num;
+  return AMT_PRE.includes(unit)?unit+num:num+(unit||'');
+}
+function openAmtPicker(el,numOnly){
+  _amtTarget=el;_amtNumOnly=!!numOnly;
+  const sp=amtSplit(el.value)||{num:'',unit:''};
+  _amtNum=AMT_NUMS.includes(sp.num)?sp.num:'';_amtUnit=sp.unit||'';
+  let ov=document.getElementById('amt-picker');if(ov)ov.remove();
+  ov=document.createElement('div');ov.id='amt-picker';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10050;display:flex;align-items:flex-end;justify-content:center';
+  ov.onclick=e=>{if(e.target===ov)closeAmtPicker();};
+  document.body.appendChild(ov);
+  renderAmtPicker(String(el.value||''));
+}
+function renderAmtPicker(text){
+  const ov=document.getElementById('amt-picker');if(!ov)return;
+  const chip=(v,on,fn)=>`<button onclick="${fn}" style="border:2px solid ${on?'var(--amber)':'var(--border)'};background:${on?'var(--amber-l)':'#fff'};border-radius:10px;padding:8px 10px;font-size:15px;font-weight:${on?800:600};min-width:48px;cursor:pointer">${esc(v)}</button>`;
+  const nums=AMT_NUMS.map(n=>chip(n,n===_amtNum,`amtPickNum('${n}')`)).join('');
+  const units=_amtNumOnly?'':`<div style="font-size:13px;font-weight:700;margin:12px 0 6px">単位</div><div style="display:flex;flex-wrap:wrap;gap:6px">${AMT_UNITS.map(u=>chip(u,u===_amtUnit,`amtPickUnit('${u}')`)).join('')}</div>`;
+  const extra=_amtNumOnly?'':`<div style="display:flex;gap:6px;margin-top:10px">${chip('適量',text==='適量',"amtSetText('適量')")}${chip('少々',text==='少々',"amtSetText('少々')")}${chip('空にする',false,"amtSetText('')")}</div>`;
+  ov.innerHTML=`<div style="background:#fff;border-radius:16px 16px 0 0;padding:16px;max-width:480px;width:100%;max-height:85vh;overflow-y:auto">
+    <div style="font-size:15px;font-weight:800;margin-bottom:8px">${_amtNumOnly?'量を選ぶ':'量を選ぶ（数と単位）'}</div>
+    <div style="font-size:13px;font-weight:700;margin-bottom:6px">数（1未満は分数）</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">${nums}</div>${units}${extra}
+    <div style="font-size:13px;font-weight:700;margin:12px 0 6px">一覧に無い時は手で入力</div>
+    <input id="amt-picker-text" class="form-input" value="${esc(text)}" onkeydown="if(event.key==='Enter'){event.preventDefault();amtApply();}" placeholder="${_amtNumOnly?'例：2.5':'例：150g、大さじ1'}">
+    <div style="display:flex;gap:10px;margin-top:12px">
+      <button class="btn-secondary" style="flex:1" onclick="closeAmtPicker()">やめる</button>
+      <button class="btn-primary" style="flex:2" onclick="amtApply()">決定</button>
+    </div></div>`;
+}
+function amtPickNum(n){_amtNum=n;renderAmtPicker(amtJoin(_amtNum,_amtUnit));}
+function amtPickUnit(u){_amtUnit=u;const tx=document.getElementById('amt-picker-text');renderAmtPicker(_amtNum?amtJoin(_amtNum,_amtUnit):(tx?tx.value:''));}
+function amtSetText(t){_amtNum='';renderAmtPicker(t);}
+function closeAmtPicker(){const ov=document.getElementById('amt-picker');if(ov)ov.remove();_amtTarget=null;}
+function amtApply(){
+  let el=_amtTarget;const tx=document.getElementById('amt-picker-text');
+  const v=tx?tx.value.trim():'';
+  const elId=el&&el.id;
+  closeAmtPicker();
+  let t=el;
+  if(t&&!t.isConnected&&elId)t=document.getElementById(elId);
+  if(!t||!t.isConnected){showRatingToast('⚠️ 画面が新しくなったため入れられませんでした。もう一度選んでください');return;}
+  el=t;
+  el.value=v;
+  el.dispatchEvent(new Event('input',{bubbles:true}));
+  el.dispatchEvent(new Event('change',{bubbles:true}));
+}
 // ★V2.79.0 CB-1：材料名の候補（datalist id=ing-names）。家にある材料を期限の近い順に先頭へ、その後に過去の材料名
 function ingNamesEnsure(){
   try{
@@ -2678,6 +2743,7 @@ function ingNamesEnsure(){
     dl.innerHTML=home.map(n=>`<option value="${esc(n)}" label="🧊"></option>`).join('')+rest.map(n=>`<option value="${esc(n)}"></option>`).join('');
   }catch(e){console.warn('材料名の候補を作れませんでした',e);}
 }
+// 品名の一覧（過去の献立・プリセットの材料名、副菜の材料名、サラダ名）
 function pantryNameList(){
   const s=new Set();
   const addN=n=>{n=String(n||'').trim();if(n)s.add(n);};
@@ -2789,7 +2855,7 @@ function renderAdminPantry(){
     <div class="form-group"><label class="form-label">品名（一覧から選ぶか、書く）</label><input class="form-input" id="pt-name" list="pt-names" placeholder="例：玉ねぎ"></div>
     <datalist id="pt-names">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
     <div style="display:flex;gap:8px">
-      <div class="form-group" style="flex:1"><label class="form-label">量</label><input class="form-input" id="pt-q" inputmode="decimal" placeholder="例：2"></div>
+      <div class="form-group" style="flex:1"><label class="form-label">量</label><input class="form-input" id="pt-q" placeholder="例：2" readonly inputmode="none" onclick="openAmtPicker(this,true)"></div>
       <div class="form-group" style="flex:1"><label class="form-label">単位</label><input class="form-input" id="pt-u" list="pt-units" placeholder="例：個"></div>
     </div>
     <datalist id="pt-units">${PANTRY_UNITS.map(u=>`<option value="${u}">`).join('')}</datalist>
@@ -2809,7 +2875,7 @@ function renderAdminPantry(){
     html+=`<div class="admin-card" style="padding:10px 12px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${esc(x.name)}</b>${expHtml}</div>
       <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
-        <input class="form-input" style="flex:1" inputmode="decimal" value="${esc(_fmtNum(Math.round(x.q*100)/100))}" onchange="pantryEditQ('${jsArg(x.id)}',this.value)">
+        <input class="form-input" style="flex:1" value="${esc(_fmtNum(Math.round(x.q*100)/100))}" readonly inputmode="none" onclick="openAmtPicker(this,true)" onchange="pantryEditQ('${jsArg(x.id)}',this.value)">
         <span style="font-weight:700">${esc(x.u)}</span>
         <input class="form-input" style="flex:1.4" type="date" value="${esc(ex)}" onchange="pantryEditExp('${jsArg(x.id)}',this.value)">
         <button class="btn-danger" onclick="pantryRemove('${jsArg(x.id)}')">外す</button>
@@ -3221,7 +3287,7 @@ function scaleAmount(str,n){
 }
 function _fmtNum(v){
   if(Number.isInteger(v))return String(v);
-  const fracs=[[1,2],[1,3],[2,3],[1,4],[3,4],[1,6],[5,6]];
+  const fracs=[[1,2],[1,3],[2,3],[1,4],[3,4],[1,6],[5,6],[1,8],[3,8]];
   for(const[a,b]of fracs){if(Math.abs(v-a/b)<0.01)return a+'/'+b;}
   const whole=Math.floor(v);const frac=v-whole;
   for(const[a,b]of fracs){if(Math.abs(frac-a/b)<0.01)return whole>0?whole+'と'+a+'/'+b:a+'/'+b;}
@@ -4088,9 +4154,9 @@ function openPresetEdit(originalMenu){
   const renderIngs=()=>(window._peIngBuf.map((i,di)=>`
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
       <input class="form-input" style="flex:2" value="${esc(i.n)}" placeholder="材料名" list="ing-names" autocomplete="off" oninput="_peIngBuf[${di}].n=this.value">
-      <input class="form-input" style="flex:1" value="${esc(i.a1)}" placeholder="1人前" oninput="_peIngBuf[${di}].a1=this.value">
-      <input class="form-input" style="flex:1" value="${esc(i.a2)}" placeholder="2人前" oninput="_peIngBuf[${di}].a2=this.value">
-      <input class="form-input" style="flex:1" value="${esc(i.a3)}" placeholder="3人前" oninput="_peIngBuf[${di}].a3=this.value">
+      <input class="form-input" style="flex:1" value="${esc(i.a1)}" placeholder="1人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a1=this.value">
+      <input class="form-input" style="flex:1" value="${esc(i.a2)}" placeholder="2人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a2=this.value">
+      <input class="form-input" style="flex:1" value="${esc(i.a3)}" placeholder="3人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a3=this.value">
       <button onclick="removePeIng(${di})" style="background:#fdd;border:none;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:14px">✕</button>
     </div>`).join('')+`<button onclick="addPeIng()" style="background:#f5f5f5;border:1px dashed var(--gray);border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px;width:100%;margin-top:4px">＋ 材料を追加</button>`);
   const labelChips=ALL_LABELS.map(l=>{
@@ -4133,9 +4199,9 @@ function _renderPeIngList(){
   list.innerHTML=window._peIngBuf.map((i,di)=>`
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
       <input class="form-input" style="flex:2" value="${esc(i.n)}" placeholder="材料名" list="ing-names" autocomplete="off" oninput="_peIngBuf[${di}].n=this.value">
-      <input class="form-input" style="flex:1" value="${esc(i.a1)}" placeholder="1人前" oninput="_peIngBuf[${di}].a1=this.value">
-      <input class="form-input" style="flex:1" value="${esc(i.a2)}" placeholder="2人前" oninput="_peIngBuf[${di}].a2=this.value">
-      <input class="form-input" style="flex:1" value="${esc(i.a3)}" placeholder="3人前" oninput="_peIngBuf[${di}].a3=this.value">
+      <input class="form-input" style="flex:1" value="${esc(i.a1)}" placeholder="1人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a1=this.value">
+      <input class="form-input" style="flex:1" value="${esc(i.a2)}" placeholder="2人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a2=this.value">
+      <input class="form-input" style="flex:1" value="${esc(i.a3)}" placeholder="3人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a3=this.value">
       <button onclick="removePeIng(${di})" style="background:#fdd;border:none;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:14px">✕</button>
     </div>`).join('')
     +`<button onclick="addPeIng()" style="background:#f5f5f5;border:1px dashed var(--gray);border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px;width:100%;margin-top:4px">＋ 材料を追加</button>`;
