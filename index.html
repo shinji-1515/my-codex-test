@@ -439,12 +439,20 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.77.0（更新日 2026-12-20）
+// 夕食献立管理アプリ V2.78.0（更新日 2026-12-20）
 // 変更内容（3行サマリ）
-//  1. 管理画面に「🧊 家にある材料」を追加。品名（一覧から選ぶか書く）・数と単位・期限（任意）で家に残っている材料を登録できる
-//  2. 買い物リスト（手配チェック）で、家にある材料の分を差し引いて「足りる／あと○買う」を表示。今週以降の週を保存すると、使う分を自動で減らす
-//  3. 金曜の献立案で家にある材料を使う案（pantry の印）を上に並べて「🧊 家にある材料」を表示。ノートPC向けの要約にも家の材料を載せる
+//  1. 週の編集画面の副菜・サラダに、主菜と同じく「時間」「材料（材料名と量）」「備考」の欄を付けた（対象者は付けない。量は家族全員分を1つ）
+//  2. サラダに材料がある時は、副菜と同じく材料ごとに買い物リストへ載せ、家にある材料とも照らし合わせる（材料が無いサラダは今までどおり名前と個数）
+//  3. 副菜・サラダの名前を書き換えても材料は消さない。献立の画面と送信用テキストにも副菜・サラダの材料・時間・備考を出す
 // 変更履歴（Changelog）
+// V2.78.0（2026-12-20 副菜・サラダの入力欄）:
+//  [CA-1] renderSideEditBlock に「時間」「材料（材料名・量、✕で削除、＋ 材料追加）」「備考」を追加。材料名を書き換えた時は、その材料の商品名（item）を外す
+//  [CA-2] 副菜・サラダの名前を書き換えても ingredients を消さない（以前は名前を変えると材料が空になった）。📚 プリセットで選んだ時は、プリセットの内容に置き換える（材料・時間・備考も空になる）
+//  [CA-3] buildShoppingList と pantryNeeds で、材料のあるサラダも材料ごとに数える（材料が無いサラダは今までどおり「日数÷1個で作れる日数」の個数）
+//  [CA-4] 候補から選んだ副菜・サラダに、候補の材料（サラダも）・時間・備考を引き継ぐ
+//  [CA-5] 献立の画面の副菜・サラダの行に、時間・材料（手配チェックの印つき）・備考を表示。材料のある副菜・サラダは名前の印を出さない。送信用テキストにも材料を載せる
+//  [CA-7] レビュー指摘：取り込み（candNormalize）でサラダの材料を残し、candValidate でサラダの材料も確かめる。決定の記録に空の材料行を入れない。名前で手配済み・在庫ありの品に材料を足す時は、付け直しになることを知らせる。数値が来ても表示が止まらないよう String() を通す
+//  [CA-6] 決定の確認画面の「ノートPCが1時間以内に見つけ」を「毎朝7時の見回りで見つけ」に直した（見回りを毎朝7時の1回にしたため）
 // V2.77.0（2026-12-20 家にある材料）:
 //  [BZ-1] 管理画面に「🧊 家にある材料」画面を追加。品名は過去の献立・プリセットの材料名から選べ（無ければ書く）、量は数と単位（g・ml・個・本・袋など。kg→g、L→ml にそろえる）、期限は空でもよい。期限の近い順に並べ、期限切れ・期限が近い品に印を付ける。データは献立データ（menuApp_v4.pantry）に入れてWebへ保存
 //  [BZ-2] 買い物リストの各品に「🧊 家にある○で足ります（買わない）」「家に○あり → あと○買う」「単位が違うため差し引いていません」を表示（品名と単位が同じ物だけ差し引く）
@@ -693,7 +701,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.77.0';
+const APP_VERSION='V2.78.0';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -1652,15 +1660,21 @@ function renderMenuTab(weekData){
     const shopChecks=getShopChecks(wk);
     const renderSideRow=(s)=>{
       const typeLabel=s.type==='副菜'?'副菜':s.type==='サラダ'?'サラダ':s.type;
-      const st=shopChecks[s.name]||null;
+      // ★V2.78.0 CA-5：材料のある副菜・サラダは、材料ごとに手配チェックの印を出す（名前の印は出さない）
+      const sIngList=(Array.isArray(s.ingredients)?s.ingredients:[]).filter(i=>i&&String(i.n||'').trim());
+      const st=sIngList.length?null:(shopChecks[s.name]||null);
+      const sExtra=(s.time&&String(s.time).trim()?`<div style="font-size:12px;color:var(--gray)">⏱ ${esc(String(s.time))}</div>`:'')
+        +(sIngList.length?`<div style="font-size:13px;margin-top:2px">${sIngList.map(i=>`<div style="display:flex;gap:6px;align-items:center">・${esc(String(i.n).trim())}${i.a?' '+esc(String(i.a)):''}<span style="margin-left:auto">${shopIngBadge(shopChecks[String(i.n).trim()]||null)}</span></div>`).join('')}</div>`:'')
+        +(s.note&&String(s.note).trim()?`<div style="font-size:12px;color:var(--gray);margin-top:2px">📝 ${esc(String(s.note))}</div>`:'');
       // ★V2.25.0修正：good/badボタンをメイン料理と同様に行の下に表示する
       // ★V2.28.0修正：在庫不明等のバッジを右寄せにする
       return `<div style="border-bottom:1px solid var(--border)">
         <div class="side-row" style="border-bottom:none">
           <span class="side-type-badge">${esc(typeLabel)}</span>
           <span class="side-name">${esc(s.name)}</span>
-          <span style="margin-left:auto">${shopIngBadge(st)}</span>
+          <span style="margin-left:auto">${sIngList.length?'':shopIngBadge(st)}</span>
         </div>
+        ${sExtra?`<div style="padding:0 16px 6px">${sExtra}</div>`:''}
         <div class="dish-rating" style="border-top:none;padding-top:0">
           <button class="rating-btn good${(getRatings()[ratingKey(wk,d,s.name)]||{good:0}).good>0?' active':''}" onclick="toggleRating('${wk}','${d}','${jsArg(s.name)}','good')">👍 ${(getRatings()[ratingKey(wk,d,s.name)]||{good:0}).good||0}</button>
           <button class="rating-btn bad${(getRatings()[ratingKey(wk,d,s.name)]||{bad:0}).bad>0?' active':''}" onclick="toggleRating('${wk}','${d}','${jsArg(s.name)}','bad')">👎 ${(getRatings()[ratingKey(wk,d,s.name)]||{bad:0}).bad||0}</button>
@@ -1800,8 +1814,15 @@ function buildSendText(weekData,weekKey){
     (day.sides||[]).forEach(s=>{
       if(!s.name||!s.name.trim())return;
       const typeLabel=s.type==='サラダ'?'サラダ（袋）':'副菜（レトルト）';
-      const st=shopStatusText(shopChecks[s.name]||null);
-      lines.push(`◆${typeLabel}：${s.name}　[${st}]`);
+      // ★V2.78.0 CA-5：材料のある副菜・サラダは材料ごとに載せる
+      const sIngList=(Array.isArray(s.ingredients)?s.ingredients:[]).filter(i=>i&&String(i.n||'').trim());
+      if(sIngList.length){
+        lines.push(`◆${s.type==='サラダ'?'サラダ':'副菜'}：${s.name}`);
+        sIngList.forEach(i=>{lines.push(`　・${String(i.n).trim()}　${i.a||''}　[${shopStatusText(shopChecks[String(i.n).trim()]||null)}]`);});
+      }else{
+        const st=shopStatusText(shopChecks[s.name]||null);
+        lines.push(`◆${typeLabel}：${s.name}　[${st}]`);
+      }
     });
     lines.push('');
   });
@@ -2306,15 +2327,45 @@ function removeIngredient(di,ii){
 }
 // ★V2.21.0新設：副菜・サラダをメイン料理の編集ブロックと同じ見た目（見出し＋プリセットボタン＋全幅入力欄）で表示する
 function renderSideEditBlock(s,si,num){
+  // ★V2.78.0 CA-1/CA-2：主菜と同じく時間・材料・備考を付ける。名前を書き換えても材料は消さない
+  const P=`awDayState.days[awDayState.day].sides[${si}]`;
+  const ings=(Array.isArray(s.ingredients)?s.ingredients:[]).map((ing,ii)=>`<div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
+    <input class="form-input" style="flex:2" placeholder="材料名" value="${esc(String((ing&&ing.n)||''))}" oninput="const _i=${P}.ingredients[${ii}];if(_i){_i.n=this.value;delete _i.item}">
+    <input class="form-input" style="flex:1" placeholder="全員分の量" value="${esc(String((ing&&ing.a)||''))}" oninput="const _i=${P}.ingredients[${ii}];if(_i)_i.a=this.value">
+    <button onclick="removeSideIngredient(${si},${ii})" title="この材料を削除" style="flex-shrink:0;background:none;border:1px solid var(--red);color:var(--red);border-radius:8px;width:32px;height:32px;font-size:16px;line-height:1;cursor:pointer">✕</button>
+  </div>`).join('');
   return `<div class="dish-edit-block" style="margin-bottom:10px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
       <h4 style="margin:0">${esc(s.type)} ${num}${awUnchecked(s.type,s.name)}</h4>
       <button class="btn-preset-open" style="width:auto;padding:6px 12px;font-size:13px;margin:0" onclick="openSideOverlay('${esc(s.type)}',${si})">📚 プリセット</button>
     </div>
-    <div class="form-group"><input class="form-input" style="width:100%" placeholder="${esc(s.type)}名" value="${esc(s.name)}" oninput="const _s=awDayState.days[awDayState.day].sides[${si}];_s.name=this.value;_s.search=this.value;delete _s.ingredients"></div>
-    ${(s.ingredients&&s.ingredients.length)?`<div style="font-size:12px;color:var(--gray);margin-top:-4px">材料：${s.ingredients.map(i=>esc(i.n)+(i.a?' '+esc(i.a):'')).join('、')}</div>`:''}
-    <button class="btn-danger" style="width:100%;margin-top:8px" onclick="removeSide(${si})">この${esc(s.type)}を削除</button>
+    <div class="form-group"><label class="form-label">${esc(s.type)}名</label><input class="form-input" style="width:100%" placeholder="${esc(s.type)}名" value="${esc(s.name||'')}" oninput="const _s=${P};_s.name=this.value;_s.search=this.value"></div>
+    <div class="form-group"><label class="form-label">時間</label><input class="form-input" value="${esc(String(s.time||''))}" placeholder="例：5分" oninput="${P}.time=this.value"></div>
+    <div class="form-group"><label class="form-label">材料</label>
+      ${ings}
+      <button class="btn-secondary" style="padding:6px;font-size:12px;margin-top:4px" onclick="addSideIngredient(${si})">＋ 材料追加</button>
+    </div>
+    <div class="form-group"><label class="form-label">備考</label><input class="form-input" value="${esc(String(s.note||''))}" oninput="${P}.note=this.value"></div>
+    <button class="btn-danger" style="width:100%;margin-top:4px" onclick="removeSide(${si})">この${esc(s.type)}を削除</button>
   </div>`;
+}
+// ★V2.78.0 CA-1：副菜・サラダの材料の追加・削除（量は家族全員分を1つ＝a）
+function addSideIngredient(si){
+  const x=awDayState.days[awDayState.day].sides[si];if(!x)return;
+  // ★V2.78.0：名前で手配済み・在庫ありにしていた品に材料を足すと、手配チェックは材料ごとに付け直しになる
+  if(!(Array.isArray(x.ingredients)&&x.ingredients.some(i=>i&&String(i.n||'').trim()))&&x.name&&state.editingWeekKey){
+    const st=getShopChecks(state.editingWeekKey)[x.name];
+    if(st==='arranged'||st==='stocked')showRatingToast('⚠️ この品は手配チェック済みです。材料を足すと、材料ごとに付け直しになります');
+  }
+  if(!Array.isArray(x.ingredients))x.ingredients=[];
+  x.ingredients.push({n:'',a:''});
+  renderAdminDayContent();
+}
+function removeSideIngredient(si,ii){
+  const x=awDayState.days[awDayState.day].sides[si];if(!x||!Array.isArray(x.ingredients))return;
+  x.ingredients.splice(ii,1);
+  if(!x.ingredients.length)delete x.ingredients;
+  renderAdminDayContent();
 }
 function removeAwDish(di){
   awDayState.days[awDayState.day].dishes.splice(di,1);
@@ -2357,7 +2408,8 @@ function buildShoppingList(menus){
     (day.sides||[]).forEach(s=>{
       if(!s.name||!s.name.trim())return;
       // ★V2.76.0新設：材料のある副菜（例：冷凍ほうれん草＋ごま和えの素）は、材料ごとに載せる
-      const sIngs=(s.type!=='サラダ'&&Array.isArray(s.ingredients))?s.ingredients.filter(i=>i&&i.n&&String(i.n).trim()):[];
+      // ★V2.78.0 CA-3：材料のあるサラダも材料ごとに載せる
+      const sIngs=Array.isArray(s.ingredients)?s.ingredients.filter(i=>i&&i.n&&String(i.n).trim()):[];
       if(sIngs.length){
         sIngs.forEach(i=>{
           const key=String(i.n).trim();
@@ -2475,7 +2527,7 @@ function pantryNeeds(menus,days,perDay){
     });
     (day.sides||[]).forEach(s=>{
       if(!s||!s.name||!s.name.trim())return;
-      if(s.type!=='サラダ'&&Array.isArray(s.ingredients)&&s.ingredients.some(i=>i&&i.n&&String(i.n).trim())){
+      if(Array.isArray(s.ingredients)&&s.ingredients.some(i=>i&&i.n&&String(i.n).trim())){ // ★V2.78.0 CA-3：サラダも材料ごと
         s.ingredients.filter(i=>i&&i.n&&String(i.n).trim()).forEach(i=>add(i.n,i.a||'',d));
       }else if(s.type==='サラダ'){
         const k=pantryKey(s.name);
@@ -4745,7 +4797,7 @@ function candNormalize(o){
     else delete day.mother;
     // ★V2.76.0：サラダは複数案（salads）。以前の形 salad{ok…} は1案に直す
     const src=Array.isArray(day.salads)?day.salads:((day.salad&&day.salad.ok)?[Object.assign({id:'SL1'},day.salad)]:[]);
-    day.salads=src.map(v=>{const per=parseInt(v.days_per_item,10);const x={};['id','name','search','time','note','stock'].forEach(k=>x[k]=S(v[k]).trim());x.vol=candVolNorm(v.vol);x.days_per_item=(per>=1&&per<=4)?per:2;x.unit=S(v.unit).trim()||'個';candPantryNorm(v,x);return x;});
+    day.salads=src.map(v=>{const per=parseInt(v.days_per_item,10);const x={};['id','name','search','time','note','stock'].forEach(k=>x[k]=S(v[k]).trim());x.vol=candVolNorm(v.vol);x.days_per_item=(per>=1&&per<=4)?per:2;x.unit=S(v.unit).trim()||'個';const ig=ING(v.ingredients);if(ig.length)x.ingredients=ig;candPantryNorm(v,x);return x;}); // ★V2.78.0 CA-4：サラダの材料も残す
     delete day.salad;
   });
   return o;
@@ -4808,7 +4860,10 @@ function candValidate(o){
     if(day.salads!=null){
       if(!Array.isArray(day.salads))return `${d}曜のサラダ（salads）が配列ではありません`;
       if(day.salads.length)lists.push(['サラダ',day.salads,'name']);
-      for(const v of day.salads){if(v&&v.days_per_item!=null&&!/^[1-4]$/.test(String(v.days_per_item).trim()))return `${d}曜のサラダ ${v.id} の days_per_item は1〜4の数字にしてください`;}
+      for(const v of day.salads){if(v&&v.days_per_item!=null&&!/^[1-4]$/.test(String(v.days_per_item).trim()))return `${d}曜のサラダ ${v.id} の days_per_item は1〜4の数字にしてください`;
+        // ★V2.78.0 CA-4：サラダの材料も副菜と同じく確かめる
+        if(v&&v.ingredients!=null&&!Array.isArray(v.ingredients))return `${d}曜のサラダ ${v.id} の材料が配列ではありません`;
+        if(v&&(v.ingredients||[]).some(i=>!i||!str(i.n)))return `${d}曜のサラダ ${v.id} に名前（n）の無い材料があります`;}
     }
     for(const v of day.sides){
       if(v&&v.ingredients!=null&&!Array.isArray(v.ingredients))return `${d}曜の副菜 ${v.id} の材料が配列ではありません`;
@@ -5055,14 +5110,19 @@ function candMotherDish(mo){
   const a=String(mo.amount||'1袋');
   return {target:'母（1人分）',menu:mo.name.trim(),time:mo.time||'',labels:['魚','レトルト完成品'],ingredients:[{n:(mo.search||mo.name).trim(),a1:a,a2:a,a3:a}]};
 }
-function candSideEntry(s){
-  const e={type:'副菜',name:s.name.trim(),search:(s.search||s.name).trim()};
+// ★V2.78.0 CA-4：候補の材料（サラダも）・時間・備考を引き継ぐ
+function candEntryExtra(e,s){
   const ings=(s.ingredients||[]).filter(i=>i&&String(i.n||'').trim()).map(i=>{const o={n:String(i.n).trim(),a:String(i.a||'').trim()};if(i.item)o.item=String(i.item);return o;});
   if(ings.length)e.ingredients=ings;
+  if(s.time&&String(s.time).trim())e.time=String(s.time).trim();
+  if(s.note&&String(s.note).trim())e.note=String(s.note).trim();
   return e;
 }
+function candSideEntry(s){
+  return candEntryExtra({type:'副菜',name:s.name.trim(),search:(s.search||s.name).trim()},s);
+}
 function candSaladEntry(sl){
-  return {type:'サラダ',name:sl.name.trim(),search:(sl.search||sl.name).trim(),perItem:parseInt(sl.days_per_item,10)||2,unit:sl.unit||'個'};
+  return candEntryExtra({type:'サラダ',name:sl.name.trim(),search:(sl.search||sl.name).trim(),perItem:parseInt(sl.days_per_item,10)||2,unit:sl.unit||'個'},sl);
 }
 // 量の釣り合う順に並べる（元の順は崩さない）。目安どおりのものに fit を付ける
 // ★V2.77.0 BZ-6：量の合い方が同じなら、家にある材料を使う案を上に
@@ -5212,7 +5272,9 @@ function candDecidedMenus(c,menus){
       sides:cook?(md.sides||[]).filter(s=>s.name&&s.name.trim()).map(s=>{
         const pool=s.type==='サラダ'?candSalads(cday).map(x=>x.name):(cday.sides||[]).map(x=>x.name);
         const o={type:s.type,name:s.name,search:s.search||''};
-        if(Array.isArray(s.ingredients)&&s.ingredients.length)o.ingredients=s.ingredients.map(i=>({n:i.n,a:i.a||'',item:i.item||''}));
+        // ★V2.78.0：空の材料行（＋ 材料追加のまま）は記録しない
+        const sig=Array.isArray(s.ingredients)?s.ingredients.filter(i=>i&&String(i.n||'').trim()).map(i=>({n:String(i.n).trim(),a:String(i.a||''),item:i.item||''})):[];
+        if(sig.length)o.ingredients=sig;
         if(!inPool(pool,s.name))o.unchecked=true;
         return o;
       }):[]
@@ -5243,7 +5305,7 @@ function candDecideMessage(w,menus){
     const ss=x.sides.map(o=>esc(o.name)+u(o)).join('＋')||'副菜・サラダなし';
     return `<b>${esc(d)}</b>：${ds}／${ss}`;
   }).join('<br>');
-  return `${esc(getWeekLabel(w))}を保存し、決定として記録します。<div style="font-size:13px;font-weight:400;margin-top:8px;max-height:40vh;overflow-y:auto">${lines}</div><div style="font-size:13px;font-weight:400;margin-top:8px">${wk.decidedAt?'前回の決定から変わった曜日だけ、もう一度在庫確認と買い物リストに進みます。':'ノートPCが1時間以内に見つけ、在庫確認と買い物リストに進みます。'}在庫未確認の品は、在庫を確かめてからかごに入れます。</div>`;
+  return `${esc(getWeekLabel(w))}を保存し、決定として記録します。<div style="font-size:13px;font-weight:400;margin-top:8px;max-height:40vh;overflow-y:auto">${lines}</div><div style="font-size:13px;font-weight:400;margin-top:8px">${wk.decidedAt?'前回の決定から変わった曜日だけ、もう一度在庫確認と買い物リストに進みます。':'ノートPCが毎朝7時の見回りで見つけ、在庫確認と買い物リストに進みます。'}在庫未確認の品は、在庫を確かめてからかごに入れます。</div>`;
 }
 // 献立をWebに保存した後に、候補の記録へ決定を書く。'ok'｜'same'｜失敗の理由
 async function candRecordDecision(w,menus){
