@@ -439,12 +439,18 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.79.0（更新日 2026-12-20）
+// 夕食献立管理アプリ V2.80.0（更新日 2026-12-20）
 // 変更内容（3行サマリ）
-//  1. 材料名を手で入力する欄（週の編集画面の主菜・副菜・サラダ、プリセットの編集）で、打ち始めると材料名の候補を出す
-//  2. 候補は「家にある材料」画面と同じ一覧（過去の献立・プリセットの材料名と家にある材料）。家にある品は上に「🧊」付きで出す（期限切れの品はその後ろ）
-//  3. 量の欄（週の編集の主菜・副菜・サラダ、プリセット編集、家にある材料）を押すと量の選択画面が開き、数（1未満は分数）と単位を選べる。一覧に無い量は手で入力できる
+//  1. 量の選択画面で、その材料に過去いちばん多く使った単位（家にある材料の単位も含む）を最初から選んでおく
+//  2. 「たまご 3個」と単位の無い「3」のように、単位の無い量は同じ材料のほかの量の単位として足し算する（家にある材料の差し引き）
+//  3. 副菜・サラダの名前の欄にも、過去の副菜・サラダとプリセットの名前の候補を出す
 // 変更履歴（Changelog）
+// V2.80.0（2026-12-20 量の単位・足し算・副菜の候補）:
+//  [CC-1] amtRecommendUnit(name)：過去の献立（主菜 a1〜a3・a、副菜・サラダ a）・プリセット・家にある材料から、その材料名で使われた単位を数え、いちばん多い単位を返す。量の選択画面を開いた時、今の量に単位が無ければそれを選んでおく
+//  [CC-2] pantryNeeds：単位の無い数だけの量（例「3」）は、同じ材料のほかの量の単位がそろっていればその単位として足す。ほかに量が無い時は家にある材料の単位（1種類の時）を使う
+//  [CC-3] 副菜・サラダの名前の欄にも、過去の同じ種類の名前とプリセットの名前を候補に出す
+//  [CC-4] 候補を datalist から自前の候補（欄のすぐ下に最大8件）に変更。Android の Chrome で、画面の下の方の欄や日本語の変換中に候補が出なかったため。部分一致で、ひらがな・カタカナ・全角半角の違いは同じに扱い、家にある品を先に出す
+//  [CC-5] レビュー指摘：数だけの量の単位は週全体の同じ材料から決め（曜日ごとの差し引きでも同じ単位）、g・ml は当てない。量の選択画面で数だけ打って決定した時は、選んでいる単位を付ける
 // V2.79.0（2026-12-20 材料名の候補・量の選択）:
 //  [CB-1] ingNamesEnsure() を新設。画面に1つだけ datalist（id=ing-names）を置き、家にある材料（期限の近い順）→ pantryNameList() の残り（五十音順）の順に入れる
 //  [CB-2] 週の編集画面の主菜・副菜・サラダの材料名の欄と、プリセット編集の材料名の欄に list="ing-names" を付け、描き直すたびに候補を作り直す
@@ -707,7 +713,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.79.0';
+const APP_VERSION='V2.80.0';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -2288,7 +2294,7 @@ function renderDishEditBlock(dish,di){
     const fieldKey=hasMulti?('a'+_p):'a';
     const curVal=hasMulti?(ing[fieldKey]!=null?ing[fieldKey]:ing.a1):getIngAmount(ing,_p);
     return `<div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
-    <input class="form-input" style="flex:2" placeholder="材料名" list="ing-names" autocomplete="off" value="${esc(ing.n)}" oninput="awDayState.days[awDayState.day].dishes[${di}].ingredients[${ii}].n=this.value">
+    <input class="form-input" style="flex:2" placeholder="材料名" data-sug="ing" autocomplete="off" value="${esc(ing.n)}" oninput="awDayState.days[awDayState.day].dishes[${di}].ingredients[${ii}].n=this.value">
     <input class="form-input" style="flex:1" placeholder="${_p}人分の量" value="${esc(curVal)}" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="setAwIngAmount(${di},${ii},${_p},this.value)">
     <button onclick="removeIngredient(${di},${ii})" title="この材料を削除" style="flex-shrink:0;background:none;border:1px solid var(--red);color:var(--red);border-radius:8px;width:32px;height:32px;font-size:16px;line-height:1;cursor:pointer">✕</button>
   </div>`;}).join('');
@@ -2338,7 +2344,7 @@ function renderSideEditBlock(s,si,num){
   // ★V2.78.0 CA-1/CA-2：主菜と同じく時間・材料・備考を付ける。名前を書き換えても材料は消さない
   const P=`awDayState.days[awDayState.day].sides[${si}]`;
   const ings=(Array.isArray(s.ingredients)?s.ingredients:[]).map((ing,ii)=>`<div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
-    <input class="form-input" style="flex:2" placeholder="材料名" list="ing-names" autocomplete="off" value="${esc(String((ing&&ing.n)||''))}" oninput="const _i=${P}.ingredients[${ii}];if(_i){_i.n=this.value;delete _i.item}">
+    <input class="form-input" style="flex:2" placeholder="材料名" data-sug="ing" autocomplete="off" value="${esc(String((ing&&ing.n)||''))}" oninput="const _i=${P}.ingredients[${ii}];if(_i){_i.n=this.value;delete _i.item}">
     <input class="form-input" style="flex:1" placeholder="全員分の量" value="${esc(String((ing&&ing.a)||''))}" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="const _i=${P}.ingredients[${ii}];if(_i)_i.a=this.value">
     <button onclick="removeSideIngredient(${si},${ii})" title="この材料を削除" style="flex-shrink:0;background:none;border:1px solid var(--red);color:var(--red);border-radius:8px;width:32px;height:32px;font-size:16px;line-height:1;cursor:pointer">✕</button>
   </div>`).join('');
@@ -2347,7 +2353,7 @@ function renderSideEditBlock(s,si,num){
       <h4 style="margin:0">${esc(s.type)} ${num}${awUnchecked(s.type,s.name)}</h4>
       <button class="btn-preset-open" style="width:auto;padding:6px 12px;font-size:13px;margin:0" onclick="openSideOverlay('${esc(s.type)}',${si})">📚 プリセット</button>
     </div>
-    <div class="form-group"><label class="form-label">${esc(s.type)}名</label><input class="form-input" style="width:100%" placeholder="${esc(s.type)}名" value="${esc(s.name||'')}" oninput="const _s=${P};_s.name=this.value;_s.search=this.value"></div>
+    <div class="form-group"><label class="form-label">${esc(s.type)}名</label><input class="form-input" style="width:100%" placeholder="${esc(s.type)}名" data-sug="side-${s.type==='サラダ'?'サラダ':'副菜'}" autocomplete="off" value="${esc(s.name||'')}" oninput="const _s=${P};_s.name=this.value;_s.search=this.value"></div>
     <div class="form-group"><label class="form-label">時間</label><input class="form-input" value="${esc(String(s.time||''))}" placeholder="例：5分" oninput="${P}.time=this.value"></div>
     <div class="form-group"><label class="form-label">材料</label>
       ${ings}
@@ -2514,6 +2520,16 @@ function pantryOpenDays(weekKey){
 }
 // その週の献立で使う量を品名ごとに集める。days を渡すとその曜日だけ。perDay=true ならサラダを1日あたりで数える
 //  q=読めた量の合計（単位がそろう時）、partial=量の書かれていない使い道がある、mixed=単位がそろわない
+// ★V2.80.0：その週の同じ材料に書かれた量の単位（読めたものだけ）
+function pantryWeekUnits(menus,name){
+  const k=pantryKey(name),out=[];
+  DAYS.forEach(d=>{const day=menus&&menus[d];if(!day||!day.cooking)return;
+    const chk=(i,amt)=>{if(i&&pantryKey(i.n)===k){const p=pantryParse(amt);if(p)out.push(p.u);}};
+    (day.dishes||[]).forEach(x=>{const pc=getPersonCount(x.target);(x.ingredients||[]).forEach(i=>chk(i,i&&i.adj!=null?i.adj:getIngAmount(i,pc)));});
+    (day.sides||[]).forEach(x=>(x.ingredients||[]).forEach(i=>chk(i,i&&i.a)));
+  });
+  return out;
+}
 function pantryNeeds(menus,days,perDay){
   const map={};
   const use=days||DAYS;
@@ -2552,7 +2568,16 @@ function pantryNeeds(menus,days,perDay){
     o.days.forEach(d=>{if(!e.days.includes(d))e.days.push(d);});
   });
   Object.values(map).forEach(e=>{
-    const ps=e.parts.map(pantryParse);
+    let ps=e.parts.map(pantryParse);
+    // ★V2.80.0 CC-2：数だけの量（「3」）は、同じ材料のほかの量の単位（そろっている時）か、家にある材料の単位（1種類の時）で読む
+    const bare=e.parts.map(x=>{const m=String(x==null?'':x).normalize('NFKC').trim().match(/^(\d+と\d+\/\d+|\d+(?:\.\d+)?(?:\/\d+)?)$/);return m?pantryNum(m[1]):null;});
+    if(bare.some(v=>v>0)){
+      // 単位は、その週の同じ材料のすべての量から決める（曜日ごとの計算でも同じ単位になるように）。g・ml は当てない
+      const CNT=u=>u&&u!=='g'&&u!=='ml';
+      let us=[...new Set(pantryWeekUnits(menus,e.name))];
+      if(!us.length)us=[...new Set(pantryDB().items.filter(x=>pantryKey(x.name)===pantryKey(e.name)).map(x=>x.u))];
+      if(us.length===1&&CNT(us[0]))ps=ps.map((p,i)=>p||(bare[i]>0?{q:bare[i],u:us[0]}:null));
+    }
     const ok=ps.filter(Boolean);
     e.partial=ok.length<ps.length;
     e.mixed=ok.length>0&&!ok.every(p=>p.u===ok[0].u);
@@ -2684,16 +2709,36 @@ function amtJoin(num,unit){
   if(_amtNumOnly)return num;
   return AMT_PRE.includes(unit)?unit+num:num+(unit||'');
 }
+// ★V2.80.0 CC-1：その材料名で過去にいちばん多く使った単位（無ければ空）
+function amtRecommendUnit(name){
+  const k=pantryKey(name);if(!k)return '';
+  const cnt={};
+  const add=a=>{const sp=amtSplit(a);if(sp&&sp.unit&&AMT_UNITS.includes(sp.unit))cnt[sp.unit]=(cnt[sp.unit]||0)+1;};
+  const ing=i=>{if(i&&pantryKey(i.n)===k)['a','a1','a2','a3'].forEach(f=>{if(i[f])add(i[f]);});};
+  try{
+    Object.values(DB.weeks||{}).forEach(w=>DAYS.forEach(d=>{const day=w.menus&&w.menus[d];if(!day)return;
+      (day.dishes||[]).forEach(x=>(x.ingredients||[]).forEach(ing));(day.sides||[]).forEach(x=>(x.ingredients||[]).forEach(ing));}));
+    getLibraryBase().forEach(p=>(p.ingredients||[]).forEach(ing));
+    pantryDB().items.forEach(x=>{if(pantryKey(x.name)===k&&AMT_UNITS.includes(x.u))cnt[x.u]=(cnt[x.u]||0)+2;});
+  }catch(e){console.warn('単位のおすすめを出せませんでした',e);}
+  let best='',n=0;Object.entries(cnt).forEach(([u,c])=>{if(c>n){best=u;n=c;}});
+  return best;
+}
 function openAmtPicker(el,numOnly){
   _amtTarget=el;_amtNumOnly=!!numOnly;
   const sp=amtSplit(el.value)||{num:'',unit:''};
   _amtNum=AMT_NUMS.includes(sp.num)?sp.num:'';_amtUnit=sp.unit||'';
+  // ★V2.80.0 CC-1：単位が無ければ、同じ行の材料名からおすすめの単位を選んでおく
+  if(!_amtNumOnly&&!_amtUnit&&!(amtSplit(el.value)===null)){
+    const row=el.parentElement,nm=row&&row.querySelector('input[data-sug="ing"]');
+    _amtUnit=amtRecommendUnit(nm?nm.value:'');
+  }
   let ov=document.getElementById('amt-picker');if(ov)ov.remove();
   ov=document.createElement('div');ov.id='amt-picker';
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10050;display:flex;align-items:flex-end;justify-content:center';
   ov.onclick=e=>{if(e.target===ov)closeAmtPicker();};
   document.body.appendChild(ov);
-  renderAmtPicker(String(el.value||''));
+  renderAmtPicker(_amtNum&&_amtUnit&&!sp.unit?amtJoin(_amtNum,_amtUnit):String(el.value||''));
 }
 function renderAmtPicker(text){
   const ov=document.getElementById('amt-picker');if(!ov)return;
@@ -2718,31 +2763,66 @@ function amtSetText(t){_amtNum='';renderAmtPicker(t);}
 function closeAmtPicker(){const ov=document.getElementById('amt-picker');if(ov)ov.remove();_amtTarget=null;}
 function amtApply(){
   let el=_amtTarget;const tx=document.getElementById('amt-picker-text');
-  const v=tx?tx.value.trim():'';
+  let v=tx?tx.value.trim():'';
   const elId=el&&el.id;
   closeAmtPicker();
   let t=el;
   if(t&&!t.isConnected&&elId)t=document.getElementById(elId);
   if(!t||!t.isConnected){showRatingToast('⚠️ 画面が新しくなったため入れられませんでした。もう一度選んでください');return;}
   el=t;
+  // ★V2.80.0：数だけ打った時は、選んでいる単位を付ける
+  if(!_amtNumOnly&&_amtUnit&&/^[0-9０-９./と]+$/.test(v))v=amtJoin(v,_amtUnit);
   el.value=v;
   el.dispatchEvent(new Event('input',{bubbles:true}));
   el.dispatchEvent(new Event('change',{bubbles:true}));
 }
 // ★V2.79.0 CB-1：材料名の候補（datalist id=ing-names）。家にある材料を期限の近い順に先頭へ、その後に過去の材料名
 function ingNamesEnsure(){
+  // ★V2.80.0 CC-4：datalist はやめ、自前の候補（sugShow）で使う一覧だけを作る
   try{
-    let dl=document.getElementById('ing-names');
-    if(!dl){dl=document.createElement('datalist');dl.id='ing-names';document.body.appendChild(dl);}
-    const seen=new Set(),home=[];
-    // 期限切れの品は家にある品の後ろへ（買い物リストでも使わないため）
     const td=new Date(),today=`${td.getFullYear()}-${String(td.getMonth()+1).padStart(2,'0')}-${String(td.getDate()).padStart(2,'0')}`;
     const rank=x=>(x.exp&&x.exp<today)?'z'+x.exp:(x.exp||'9999');
+    const seen=new Set(),home=[];
     pantryDB().items.slice().sort((a,b)=>rank(a).localeCompare(rank(b))).forEach(x=>{const n=String(x.name||'').trim();if(n&&!seen.has(n)){seen.add(n);home.push(n);}});
-    const rest=pantryNameList().filter(n=>!seen.has(n));
-    dl.innerHTML=home.map(n=>`<option value="${esc(n)}" label="🧊"></option>`).join('')+rest.map(n=>`<option value="${esc(n)}"></option>`).join('');
-  }catch(e){console.warn('材料名の候補を作れませんでした',e);}
+    const L0=(window._sugLists=window._sugLists||{});L0.ing={home,rest:pantryNameList().filter(n=>!seen.has(n))};
+    ['副菜','サラダ'].forEach(t=>{
+      const ns=new Set();
+      Object.values(DB.weeks||{}).forEach(w=>DAYS.forEach(d=>((w.menus&&w.menus[d]&&w.menus[d].sides)||[]).forEach(x=>{if(x&&(x.type==='サラダ'?'サラダ':'副菜')===t&&String(x.name||'').trim())ns.add(String(x.name).trim());})));
+      (t==='サラダ'?AEON_SALADS:AEON_SIDES).forEach(x=>{if(x&&x.name)ns.add(String(x.name).trim());});
+      L0['side-'+t]={home:[],rest:[...ns].sort((a,b)=>a.localeCompare(b,'ja'))};
+    });
+  }catch(e){console.warn('候補の一覧を作れませんでした',e);}
 }
+// ★V2.80.0 CC-4：自前の候補。欄のすぐ下に出す（スクロールや変換中でも消えにくい）。部分一致、ひらがな・カタカナ・全角半角の違いは同じに扱う
+function sugNorm(t){return String(t||'').normalize('NFKC').toLowerCase().replace(/[\u30a1-\u30f6]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60)).replace(/\s/g,'');}
+function sugHide(){const b=document.getElementById('sug-box');if(b)b.remove();}
+function sugShow(el){
+  const L=(window._sugLists||{})[el.dataset.sug];if(!L){sugHide();return;}
+  const q=sugNorm(el.value);
+  const all=L.home.map(n=>({n,h:1})).concat(L.rest.map(n=>({n,h:0})));
+  let hits=q?all.filter(x=>sugNorm(x.n).includes(q)&&x.n!==el.value):all;
+  if(q)hits.sort((a,b)=>(b.h-a.h)||((sugNorm(a.n).startsWith(q)?0:1)-(sugNorm(b.n).startsWith(q)?0:1)));
+  hits=hits.slice(0,8);
+  let box=document.getElementById('sug-box');
+  if(!hits.length){if(box)box.remove();return;}
+  const anchor=el.closest('div')||el;
+  if(!box||box._for!==el){if(box)box.remove();box=document.createElement('div');box.id='sug-box';box._for=el;anchor.insertAdjacentElement('afterend',box);}
+  box.style.cssText='background:#fff;border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow);margin:-2px 0 8px;max-height:220px;overflow-y:auto';
+  box.innerHTML=hits.map((x,k)=>`<div data-k="${k}" style="padding:9px 12px;border-bottom:1px solid var(--gray-l);font-size:15px;cursor:pointer">${x.h?'🧊 ':''}${esc(x.n)}</div>`).join('');
+  box._hits=hits;
+  box.onpointerdown=e=>{
+    const it=e.target.closest('[data-k]');if(!it)return;
+    e.preventDefault();
+    const v=box._hits[+it.dataset.k].n;
+    el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));
+    sugHide();
+  };
+}
+['input','compositionupdate','focusin'].forEach(ev=>document.addEventListener(ev,e=>{
+  const el=e.target;
+  if(el&&el.dataset&&el.dataset.sug){if(ev==='input'&&e.isTrusted===false&&el===document.activeElement){sugHide();return;}sugShow(el);}
+}));
+document.addEventListener('focusout',e=>{if(e.target&&e.target.dataset&&e.target.dataset.sug)setTimeout(()=>{const b=document.getElementById('sug-box');if(b&&b._for===e.target)b.remove();},150);});
 // 品名の一覧（過去の献立・プリセットの材料名、副菜の材料名、サラダ名）
 function pantryNameList(){
   const s=new Set();
@@ -4153,7 +4233,7 @@ function openPresetEdit(originalMenu){
   window._peLabelBuf=[...(current.labels||[])];
   const renderIngs=()=>(window._peIngBuf.map((i,di)=>`
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
-      <input class="form-input" style="flex:2" value="${esc(i.n)}" placeholder="材料名" list="ing-names" autocomplete="off" oninput="_peIngBuf[${di}].n=this.value">
+      <input class="form-input" style="flex:2" value="${esc(i.n)}" placeholder="材料名" data-sug="ing" autocomplete="off" oninput="_peIngBuf[${di}].n=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a1)}" placeholder="1人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a1=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a2)}" placeholder="2人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a2=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a3)}" placeholder="3人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a3=this.value">
@@ -4198,7 +4278,7 @@ function _renderPeIngList(){
   ingNamesEnsure(); // ★V2.79.0 CB-2
   list.innerHTML=window._peIngBuf.map((i,di)=>`
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
-      <input class="form-input" style="flex:2" value="${esc(i.n)}" placeholder="材料名" list="ing-names" autocomplete="off" oninput="_peIngBuf[${di}].n=this.value">
+      <input class="form-input" style="flex:2" value="${esc(i.n)}" placeholder="材料名" data-sug="ing" autocomplete="off" oninput="_peIngBuf[${di}].n=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a1)}" placeholder="1人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a1=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a2)}" placeholder="2人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a2=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a3)}" placeholder="3人前" readonly inputmode="none" onclick="openAmtPicker(this)" oninput="_peIngBuf[${di}].a3=this.value">
