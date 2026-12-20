@@ -439,12 +439,15 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.78.0（更新日 2026-12-20）
+// 夕食献立管理アプリ V2.79.0（更新日 2026-12-20）
 // 変更内容（3行サマリ）
-//  1. 週の編集画面の副菜・サラダに、主菜と同じく「時間」「材料（材料名と量）」「備考」の欄を付けた（対象者は付けない。量は家族全員分を1つ）
-//  2. サラダに材料がある時は、副菜と同じく材料ごとに買い物リストへ載せ、家にある材料とも照らし合わせる（材料が無いサラダは今までどおり名前と個数）
-//  3. 副菜・サラダの名前を書き換えても材料は消さない。献立の画面と送信用テキストにも副菜・サラダの材料・時間・備考を出す
+//  1. 材料名を手で入力する欄（週の編集画面の主菜・副菜・サラダ、プリセットの編集）で、打ち始めると材料名の候補を出す
+//  2. 候補は「家にある材料」画面と同じ一覧（過去の献立・プリセットの材料名と家にある材料）。家にある品は上に「🧊」付きで出す（期限切れの品はその後ろ）
+//  3. 名前がそろうことで、買い物リストの家にある材料との照らし合わせが外れにくくなる
 // 変更履歴（Changelog）
+// V2.79.0（2026-12-20 材料名の候補）:
+//  [CB-1] ingNamesEnsure() を新設。画面に1つだけ datalist（id=ing-names）を置き、家にある材料（期限の近い順）→ pantryNameList() の残り（五十音順）の順に入れる
+//  [CB-2] 週の編集画面の主菜・副菜・サラダの材料名の欄と、プリセット編集の材料名の欄に list="ing-names" を付け、描き直すたびに候補を作り直す
 // V2.78.0（2026-12-20 副菜・サラダの入力欄）:
 //  [CA-1] renderSideEditBlock に「時間」「材料（材料名・量、✕で削除、＋ 材料追加）」「備考」を追加。材料名を書き換えた時は、その材料の商品名（item）を外す
 //  [CA-2] 副菜・サラダの名前を書き換えても ingredients を消さない（以前は名前を変えると材料が空になった）。📚 プリセットで選んだ時は、プリセットの内容に置き換える（材料・時間・備考も空になる）
@@ -701,7 +704,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.78.0';
+const APP_VERSION='V2.79.0';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -2244,6 +2247,7 @@ function renderAdminDayContent(){
     html+=`<div style="padding:10px 16px"><button class="btn-secondary" style="width:100%" onclick="addSideBlank('サラダ')">＋ サラダを追加</button></div></div>`;
   }
   html+='</div>';
+  ingNamesEnsure(); // ★V2.79.0 CB-2
   document.getElementById('aw-day-content').innerHTML=html;
 }
 
@@ -2280,7 +2284,7 @@ function renderDishEditBlock(dish,di){
     const fieldKey=hasMulti?('a'+_p):'a';
     const curVal=hasMulti?(ing[fieldKey]!=null?ing[fieldKey]:ing.a1):getIngAmount(ing,_p);
     return `<div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
-    <input class="form-input" style="flex:2" placeholder="材料名" value="${esc(ing.n)}" oninput="awDayState.days[awDayState.day].dishes[${di}].ingredients[${ii}].n=this.value">
+    <input class="form-input" style="flex:2" placeholder="材料名" list="ing-names" autocomplete="off" value="${esc(ing.n)}" oninput="awDayState.days[awDayState.day].dishes[${di}].ingredients[${ii}].n=this.value">
     <input class="form-input" style="flex:1" placeholder="${_p}人分の量" value="${esc(curVal)}" oninput="setAwIngAmount(${di},${ii},${_p},this.value)">
     <button onclick="removeIngredient(${di},${ii})" title="この材料を削除" style="flex-shrink:0;background:none;border:1px solid var(--red);color:var(--red);border-radius:8px;width:32px;height:32px;font-size:16px;line-height:1;cursor:pointer">✕</button>
   </div>`;}).join('');
@@ -2330,7 +2334,7 @@ function renderSideEditBlock(s,si,num){
   // ★V2.78.0 CA-1/CA-2：主菜と同じく時間・材料・備考を付ける。名前を書き換えても材料は消さない
   const P=`awDayState.days[awDayState.day].sides[${si}]`;
   const ings=(Array.isArray(s.ingredients)?s.ingredients:[]).map((ing,ii)=>`<div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
-    <input class="form-input" style="flex:2" placeholder="材料名" value="${esc(String((ing&&ing.n)||''))}" oninput="const _i=${P}.ingredients[${ii}];if(_i){_i.n=this.value;delete _i.item}">
+    <input class="form-input" style="flex:2" placeholder="材料名" list="ing-names" autocomplete="off" value="${esc(String((ing&&ing.n)||''))}" oninput="const _i=${P}.ingredients[${ii}];if(_i){_i.n=this.value;delete _i.item}">
     <input class="form-input" style="flex:1" placeholder="全員分の量" value="${esc(String((ing&&ing.a)||''))}" oninput="const _i=${P}.ingredients[${ii}];if(_i)_i.a=this.value">
     <button onclick="removeSideIngredient(${si},${ii})" title="この材料を削除" style="flex-shrink:0;background:none;border:1px solid var(--red);color:var(--red);border-radius:8px;width:32px;height:32px;font-size:16px;line-height:1;cursor:pointer">✕</button>
   </div>`).join('');
@@ -2660,6 +2664,20 @@ function pantryReapplyAll(){
   return n;
 }
 // 品名の一覧（過去の献立・プリセットの材料名、副菜の材料名、サラダ名）
+// ★V2.79.0 CB-1：材料名の候補（datalist id=ing-names）。家にある材料を期限の近い順に先頭へ、その後に過去の材料名
+function ingNamesEnsure(){
+  try{
+    let dl=document.getElementById('ing-names');
+    if(!dl){dl=document.createElement('datalist');dl.id='ing-names';document.body.appendChild(dl);}
+    const seen=new Set(),home=[];
+    // 期限切れの品は家にある品の後ろへ（買い物リストでも使わないため）
+    const td=new Date(),today=`${td.getFullYear()}-${String(td.getMonth()+1).padStart(2,'0')}-${String(td.getDate()).padStart(2,'0')}`;
+    const rank=x=>(x.exp&&x.exp<today)?'z'+x.exp:(x.exp||'9999');
+    pantryDB().items.slice().sort((a,b)=>rank(a).localeCompare(rank(b))).forEach(x=>{const n=String(x.name||'').trim();if(n&&!seen.has(n)){seen.add(n);home.push(n);}});
+    const rest=pantryNameList().filter(n=>!seen.has(n));
+    dl.innerHTML=home.map(n=>`<option value="${esc(n)}" label="🧊"></option>`).join('')+rest.map(n=>`<option value="${esc(n)}"></option>`).join('');
+  }catch(e){console.warn('材料名の候補を作れませんでした',e);}
+}
 function pantryNameList(){
   const s=new Set();
   const addN=n=>{n=String(n||'').trim();if(n)s.add(n);};
@@ -4062,13 +4080,14 @@ let _presetEditTarget=null;
 function openPresetEdit(originalMenu){
   const base=getLibraryBase().find(p=>p.menu===originalMenu)||ALL_PRESETS.find(p=>p.menu===originalMenu);
   if(!base)return;
+  ingNamesEnsure(); // ★V2.79.0 CB-2
   const current=PRESET_EDITS[originalMenu]?{...base,...PRESET_EDITS[originalMenu]}:JSON.parse(JSON.stringify(base));
   _presetEditTarget=originalMenu;
   window._peIngBuf=(current.ingredients||[]).map(i=>({...i}));
   window._peLabelBuf=[...(current.labels||[])];
   const renderIngs=()=>(window._peIngBuf.map((i,di)=>`
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
-      <input class="form-input" style="flex:2" value="${esc(i.n)}" placeholder="材料名" oninput="_peIngBuf[${di}].n=this.value">
+      <input class="form-input" style="flex:2" value="${esc(i.n)}" placeholder="材料名" list="ing-names" autocomplete="off" oninput="_peIngBuf[${di}].n=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a1)}" placeholder="1人前" oninput="_peIngBuf[${di}].a1=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a2)}" placeholder="2人前" oninput="_peIngBuf[${di}].a2=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a3)}" placeholder="3人前" oninput="_peIngBuf[${di}].a3=this.value">
@@ -4110,9 +4129,10 @@ function togglePeLabel(l){
 function _renderPeIngList(){
   const list=document.getElementById('pe-ing-list');
   if(!list)return;
+  ingNamesEnsure(); // ★V2.79.0 CB-2
   list.innerHTML=window._peIngBuf.map((i,di)=>`
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
-      <input class="form-input" style="flex:2" value="${esc(i.n)}" placeholder="材料名" oninput="_peIngBuf[${di}].n=this.value">
+      <input class="form-input" style="flex:2" value="${esc(i.n)}" placeholder="材料名" list="ing-names" autocomplete="off" oninput="_peIngBuf[${di}].n=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a1)}" placeholder="1人前" oninput="_peIngBuf[${di}].a1=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a2)}" placeholder="2人前" oninput="_peIngBuf[${di}].a2=this.value">
       <input class="form-input" style="flex:1" value="${esc(i.a3)}" placeholder="3人前" oninput="_peIngBuf[${di}].a3=this.value">
