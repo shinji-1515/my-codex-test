@@ -439,12 +439,21 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.80.0（更新日 2026-12-20）
+// 夕食献立管理アプリ V2.81.0（更新日 2026-12-22）
 // 変更内容（3行サマリ）
-//  1. 量の選択画面で、その材料に過去いちばん多く使った単位（家にある材料の単位も含む）を最初から選んでおく
-//  2. 「たまご 3個」と単位の無い「3」のように、単位の無い量は同じ材料のほかの量の単位として足し算する（家にある材料の差し引き）
-//  3. 副菜・サラダの名前の欄にも、過去の副菜・サラダとプリセットの名前の候補を出す
+//  1. 「📣 Claudeに知らせる」ボタンを追加。週を保存した後と手配チェックから、献立・材料・買い物リスト・手配チェックの状態を文字でコピーし、Claudeの画面を開く
+//  2. 週を保存する時、単位の抜けた量（「3」「1/3」「1/本」など）があれば一覧で知らせ、「戻って直す」か「このまま保存」を選べるようにした
+//  3. 卵・玉子・たまごのように書き方の違う同じ材料を、家にある材料の差し引きと買い物リストで1つの品として扱う
 // 変更履歴（Changelog）
+// V2.81.0（2026-12-22 知らせるボタン・単位の確認・材料名の揺れ）:
+//  [CD-1] notifyBuildText(weekKey,kind)：その週の献立（曜日ごとの主菜・副菜・サラダと材料・量）、買い物リスト（手配チェックの状態・家にある材料で足りるか）を文字にする。kind='decide' は決定、'stock' は在庫入力
+//  [CD-2] notifyOpen(weekKey,kind)：内容を見せる画面を開き、「📋 コピーしてClaudeを開く」で文字をコピーしてから Claude（https://claude.ai/messages）を開く。コピーできない時は文字を選んで手でコピーできるよう画面に残す
+//  [CD-3] 週を保存してWebへの保存が済んだら（決定の記録に失敗した時を除く）、知らせる画面を出す。手配チェックの画面の下に「📣 在庫入力をClaudeに知らせる」を常に出す
+//  [CD-4] amtMissingUnit(v)／weekMissingUnits(menus)：数だけの量（「3」「1/3」「1と1/2」）と分母の無い量（「1/本」）を単位の抜けとして拾う。適量・少々などは拾わない。saveAdminWeek の最初に一覧で知らせ、「戻って直す」「このまま保存」を選ぶ
+//  [CD-5] ING_SAME：同じ材料の書き方の表（卵・玉子・たまご、人参・にんじん など）。pantryKey は表で同じ名前にそろえ、カタカナはひらがなにそろえる。家にある材料の差し引き・単位のおすすめ・買い物リストのまとめに効く
+//  [CD-6] buildShoppingList：材料の行を pantryKey でまとめる（最初に出た書き方を品名と手配チェックの印の名前にする）
+//  [CD-7] appConfirm に OK・キャンセルのボタン名を渡せるようにした（省くと今までどおり）
+//  [CD-8] レビュー指摘：手配チェックの印は shopCheckOf で書き方の違いも含めて読み、toggleShop は押した品の名前にそろえて書く（曜日の順が変わっても印が消えない）。品の分類は表の先頭の名前で決める。知らせる文は家の材料で足りる品を「家で足りる」と書く。コピーはクリップボードを先に試し、結果にかかわらず Claude を開く（失敗時は画面を残す）。在庫入力の時は待っている手配チェックを先にWebへ送る。範囲の量（「2〜3」）と「½」も単位の抜けとして拾う。表から「しょうがチューブ」などの別商品と、酒とぶつかる「さけ」を外した。保存中に画面を移った時は知らせる画面を出さない
 // V2.80.0（2026-12-20 量の単位・足し算・副菜の候補）:
 //  [CC-1] amtRecommendUnit(name)：過去の献立（主菜 a1〜a3・a、副菜・サラダ a）・プリセット・家にある材料から、その材料名で使われた単位を数え、いちばん多い単位を返す。量の選択画面を開いた時、今の量に単位が無ければそれを選んでおく
 //  [CC-2] pantryNeeds：単位の無い数だけの量（例「3」）は、同じ材料のほかの量の単位がそろっていればその単位として足す。ほかに量が無い時は家にある材料の単位（1種類の時）を使う
@@ -713,7 +722,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.80.0';
+const APP_VERSION='V2.81.0';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -1675,9 +1684,9 @@ function renderMenuTab(weekData){
       const typeLabel=s.type==='副菜'?'副菜':s.type==='サラダ'?'サラダ':s.type;
       // ★V2.78.0 CA-5：材料のある副菜・サラダは、材料ごとに手配チェックの印を出す（名前の印は出さない）
       const sIngList=(Array.isArray(s.ingredients)?s.ingredients:[]).filter(i=>i&&String(i.n||'').trim());
-      const st=sIngList.length?null:(shopChecks[s.name]||null);
+      const st=sIngList.length?null:shopCheckOf(shopChecks,s.name);
       const sExtra=(s.time&&String(s.time).trim()?`<div style="font-size:12px;color:var(--gray)">⏱ ${esc(String(s.time))}</div>`:'')
-        +(sIngList.length?`<div style="font-size:13px;margin-top:2px">${sIngList.map(i=>`<div style="display:flex;gap:6px;align-items:center">・${esc(String(i.n).trim())}${i.a?' '+esc(String(i.a)):''}<span style="margin-left:auto">${shopIngBadge(shopChecks[String(i.n).trim()]||null)}</span></div>`).join('')}</div>`:'')
+        +(sIngList.length?`<div style="font-size:13px;margin-top:2px">${sIngList.map(i=>`<div style="display:flex;gap:6px;align-items:center">・${esc(String(i.n).trim())}${i.a?' '+esc(String(i.a)):''}<span style="margin-left:auto">${shopIngBadge(shopCheckOf(shopChecks,i.n))}</span></div>`).join('')}</div>`:'')
         +(s.note&&String(s.note).trim()?`<div style="font-size:12px;color:var(--gray);margin-top:2px">📝 ${esc(String(s.note))}</div>`:'');
       // ★V2.25.0修正：good/badボタンをメイン料理と同様に行の下に表示する
       // ★V2.28.0修正：在庫不明等のバッジを右寄せにする
@@ -1727,7 +1736,7 @@ function renderDishCard(dish,dishIdx,weekKey,day){
   const _persons=getPersonCount(dish.target);
   const canEdit=!!(weekKey&&day)&&getRole()==='admin';
   const ings=dish.ingredients.map((i,ii)=>{
-    const st=shopChecks[i.n.trim()]||null;
+    const st=shopCheckOf(shopChecks,i.n);
     const baseAmt=getIngAmount(i,_persons);
     const amt=i.adj!=null?i.adj:baseAmt;
     const adjBadge=i.adj!=null?`<span class="ing-adj-badge">✎</span>`:'';
@@ -1776,7 +1785,7 @@ function renderShopTab(weekData,weekKey){
   let html='';
   weekData.shopping.forEach(cat=>{
     const items=cat.items.map(item=>{
-      const st=savedChecks[item.id]||null;
+      const st=shopCheckOf(savedChecks,item.id);
       return `<div class="shop-item" style="cursor:default">
         <div style="flex:1"><div class="shop-item-name">${esc(item.name)}</div>
           <div class="shop-item-detail">${esc(item.detail)}</div>${pantryNoteHtml(home[pantryKey(item.name)])}</div>
@@ -1820,7 +1829,7 @@ function buildSendText(weekData,weekKey){
       (dish.ingredients||[]).forEach(ing=>{
         if(!ing.n||!ing.n.trim())return;
         const amt=ing.adj!=null?ing.adj:getIngAmount(ing,_p);
-        const st=shopStatusText(shopChecks[ing.n.trim()]||null);
+        const st=shopStatusText(shopCheckOf(shopChecks,ing.n));
         lines.push(`　・${ing.n}　${amt}　[${st}]`);
       });
     });
@@ -1831,9 +1840,9 @@ function buildSendText(weekData,weekKey){
       const sIngList=(Array.isArray(s.ingredients)?s.ingredients:[]).filter(i=>i&&String(i.n||'').trim());
       if(sIngList.length){
         lines.push(`◆${s.type==='サラダ'?'サラダ':'副菜'}：${s.name}`);
-        sIngList.forEach(i=>{lines.push(`　・${String(i.n).trim()}　${i.a||''}　[${shopStatusText(shopChecks[String(i.n).trim()]||null)}]`);});
+        sIngList.forEach(i=>{lines.push(`　・${String(i.n).trim()}　${i.a||''}　[${shopStatusText(shopCheckOf(shopChecks,i.n))}]`);});
       }else{
-        const st=shopStatusText(shopChecks[s.name]||null);
+        const st=shopStatusText(shopCheckOf(shopChecks,s.name));
         lines.push(`◆${typeLabel}：${s.name}　[${st}]`);
       }
     });
@@ -1921,7 +1930,11 @@ function shopIngBadge(state){
 }
 function toggleShop(weekKey,itemId){
   const checks=getShopChecks(weekKey);
-  checks[itemId]=shopNextState(checks[itemId]);
+  // ★V2.81.0 CD-6：書き方の違う同じ品の印も今の状態として読み、書き込むのは itemId だけにそろえる
+  const cur=shopCheckOf(checks,itemId);
+  const k=pantryKey(itemId);
+  if(k)Object.keys(checks).forEach(x=>{if(x!==itemId&&pantryKey(x)===k)delete checks[x];});
+  checks[itemId]=shopNextState(cur);
   if(!checks[itemId])delete checks[itemId];
   saveShopChecks(weekKey,checks);
 }
@@ -2146,7 +2159,7 @@ function renderAdminShopChecklist(){
   const savedChecks=getShopChecks(k);
   const home=pantryForWeek(k,weekData.menus||{});
   const total=weekData.shopping.reduce((a,c)=>a+c.items.length,0);
-  const done=weekData.shopping.reduce((a,c)=>a+c.items.filter(it=>savedChecks[it.id]==='arranged'||savedChecks[it.id]==='stocked'||(home[pantryKey(it.name)]&&home[pantryKey(it.name)].covered)).length,0);
+  const done=weekData.shopping.reduce((a,c)=>a+c.items.filter(it=>shopCheckOf(savedChecks,it.id)==='arranged'||shopCheckOf(savedChecks,it.id)==='stocked'||(home[pantryKey(it.name)]&&home[pantryKey(it.name)].covered)).length,0);
   const pct=total>0?Math.round(done/total*100):0;
   let html=`<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:8px">
     <button class="sides-toggle-btn" style="border:1px solid var(--amber);border-radius:8px;padding:6px 14px" onclick="renderAdminShopChecklist()">🔄 リロード</button>
@@ -2157,8 +2170,8 @@ function renderAdminShopChecklist(){
   </div>`;
   weekData.shopping.forEach(cat=>{
     const items=cat.items.map(item=>{
-      const ck=savedChecks[item.id]||false;
-      const st=savedChecks[item.id]||null;
+      const ck=shopCheckOf(savedChecks,item.id)||false;
+      const st=shopCheckOf(savedChecks,item.id);
       const mn=jsArg(item.name);
       const dayLinks=(item.days||[]).map(d=>`<button class="sides-toggle-btn" style="padding:2px 8px;font-size:11px" onclick="event.stopPropagation();goEditWeek('${k}','${d}')">✏️${d}</button>`).join('');
       return `<div class="shop-item" onclick="toggleShop('${k}','${jsArg(item.id)}');renderAdminShopChecklist();renderWeekContent()" style="cursor:pointer">
@@ -2177,6 +2190,8 @@ function renderAdminShopChecklist(){
   });
   // ★V2.47.0新設：手配チェックにも他の編集画面と同じ「保存する」ボタンを追加（各タップで自動保存済みだが、明示的な確定操作として）
   html+=`<button class="btn-primary" style="width:100%;margin-top:12px" onclick="saveShopChecklist()">💾 保存する</button>`;
+  // ★V2.81.0 CD-3：在庫入力が済んだらClaudeに知らせる
+  html+=`<button class="btn-secondary" style="width:100%;margin-top:8px" onclick="saveShopChecklist();notifyOpen('${jsArg(k)}','stock')">📣 在庫入力をClaudeに知らせる</button>`;
   document.getElementById('aw-shop-content').innerHTML=html;
 }
 function saveShopChecklist(){
@@ -2368,7 +2383,7 @@ function addSideIngredient(si){
   const x=awDayState.days[awDayState.day].sides[si];if(!x)return;
   // ★V2.78.0：名前で手配済み・在庫ありにしていた品に材料を足すと、手配チェックは材料ごとに付け直しになる
   if(!(Array.isArray(x.ingredients)&&x.ingredients.some(i=>i&&String(i.n||'').trim()))&&x.name&&state.editingWeekKey){
-    const st=getShopChecks(state.editingWeekKey)[x.name];
+    const st=shopCheckOf(getShopChecks(state.editingWeekKey),x.name);
     if(st==='arranged'||st==='stocked')showRatingToast('⚠️ この品は手配チェック済みです。材料を足すと、材料ごとに付け直しになります');
   }
   if(!Array.isArray(x.ingredients))x.ingredients=[];
@@ -2397,6 +2412,15 @@ function buildShoppingList(menus){
     return '調味料・その他';
   }
   const buckets={'肉・魚介':{icon:'🥩',map:{}},'野菜':{icon:'🥦',map:{}},'豆腐・卵':{icon:'🥚',map:{}},'調味料・その他':{icon:'🧂',map:{}}};
+  // ★V2.81.0 CD-6：材料は書き方の違い（卵・たまご など）をまとめる。品名と手配チェックの印は、最初に出た書き方を使う
+  const ingAt={};
+  const ingItem=(name)=>{
+    const mk='ing:'+pantryKey(name);
+    if(ingAt[mk])return ingAt[mk];
+    const cat=catIng(ingHeadName(name));
+    if(!buckets[cat].map[name])buckets[cat].map[name]={id:name,name:name,detail:'',days:[]};
+    return ingAt[mk]=buckets[cat].map[name];
+  };
   DAYS.forEach(d=>{
     const day=menus[d];
     if(!day||!day.cooking)return;
@@ -2410,13 +2434,11 @@ function buildShoppingList(menus){
       }
       const _p=getPersonCount(dish.target);
       ings.forEach(ing=>{
-        const key=ing.n.trim();
-        const cat=catIng(key);
-        if(!buckets[cat].map[key])buckets[cat].map[key]={id:key,name:key,detail:'',days:[]};
+        const it=ingItem(ing.n.trim());
         const dispAmt=ing.adj!=null?ing.adj:getIngAmount(ing,_p);
         const detail=`${dispAmt}(${dish.menu.slice(0,8)})`;
-        buckets[cat].map[key].detail+=(buckets[cat].map[key].detail?'、':'')+detail;
-        if(!buckets[cat].map[key].days.includes(d))buckets[cat].map[key].days.push(d);
+        it.detail+=(it.detail?'、':'')+detail;
+        if(!it.days.includes(d))it.days.push(d);
       });
     });
     (day.sides||[]).forEach(s=>{
@@ -2426,10 +2448,7 @@ function buildShoppingList(menus){
       const sIngs=Array.isArray(s.ingredients)?s.ingredients.filter(i=>i&&i.n&&String(i.n).trim()):[];
       if(sIngs.length){
         sIngs.forEach(i=>{
-          const key=String(i.n).trim();
-          const ic=catIng(key);
-          if(!buckets[ic].map[key])buckets[ic].map[key]={id:key,name:key,detail:'',days:[]};
-          const it=buckets[ic].map[key];
+          const it=ingItem(String(i.n).trim());
           const part=`${String(i.a||'').trim()||'適量'}(${s.name.slice(0,8)})`;
           it.detail+=(it.detail?'、':'')+part;
           it.sideDetail=(it.sideDetail?it.sideDetail+'、':'')+part;
@@ -2473,7 +2492,32 @@ function pantryDB(){
   if(!DB.pantry.applied||typeof DB.pantry.applied!=='object')DB.pantry.applied={};
   return DB.pantry;
 }
-function pantryKey(n){return String(n==null?'':n).normalize('NFKC').replace(/\s+/g,'').trim();}
+// ★V2.81.0 CD-5：同じ材料の書き方の表。各組の先頭の名前にそろえる（比べる時だけ使い、画面の品名は変えない）
+const ING_SAME=[
+  ['卵','玉子','たまご','鶏卵','生卵'],['豆腐','とうふ'],['人参','にんじん'],['玉ねぎ','玉葱','たまねぎ'],
+  ['長ねぎ','長葱','ながねぎ','白ねぎ','白葱'],['青ねぎ','小ねぎ','万能ねぎ','青葱','小葱'],
+  ['大根','だいこん'],['白菜','はくさい'],['生姜','しょうが'],['にんにく','大蒜'],
+  ['胡瓜','きゅうり'],['茄子','なす','なすび'],['椎茸','しいたけ'],['じゃがいも','じゃが芋','馬鈴薯'],['里芋','さといも'],
+  ['南瓜','かぼちゃ'],['小松菜','こまつな'],['ほうれん草','ほうれんそう','法蓮草'],['牛蒡','ごぼう'],['蓮根','れんこん'],
+  ['片栗粉','かたくり粉','かたくりこ'],['醤油','しょうゆ','しょう油'],['ごま油','胡麻油'],['みりん','味醂'],['かつお節','鰹節','かつおぶし'],
+  ['ポン酢','ぽん酢'],['めんつゆ','麺つゆ'],['鯖','さば'],['鮭','しゃけ'],['秋刀魚','さんま'],['鰤','ぶり'],['鱈','たら'],
+  ['海老','えび'],['むきえび','むき海老','剥きえび','剥き海老'],['ささみ','ささ身','笹身'],['もやし','萌やし'],['小麦粉','こむぎこ'],['砂糖','さとう']
+];
+function ingKana(t){return String(t||'').normalize('NFKC').replace(/\s+/g,'').trim().toLowerCase().replace(/[\u30a1-\u30f6]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));}
+const ING_SAME_MAP=(()=>{const m={};ING_SAME.forEach(g=>{const c=ingKana(g[0]);g.forEach(n=>{m[ingKana(n)]=c;});});return m;})();
+const ING_SAME_HEAD=(()=>{const m={};ING_SAME.forEach(g=>{m[ingKana(g[0])]=g[0];});return m;})();
+// ★V2.81.0：表にある材料は表の先頭の名前（例「卵」）、無い材料はそのままの名前を返す（分類に使う）
+function ingHeadName(n){const k=pantryKey(n);return ING_SAME_HEAD[k]||String(n==null?'':n).trim();}
+// ★V2.81.0 CD-6：手配チェックの印を、書き方の違い（卵・たまご など）も含めて探す。同じ名前の印を先に使う
+function shopCheckOf(checks,name){
+  if(!checks||name==null)return null;
+  name=String(name).trim();
+  if(checks[name])return checks[name];
+  const k=pantryKey(name);if(!k)return null;
+  for(const x in checks){if(checks[x]&&pantryKey(x)===k)return checks[x];}
+  return null;
+}
+function pantryKey(n){const k=ingKana(n);return ING_SAME_MAP[k]||k;}
 function pantryNewId(){return 'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
 // 単位をそろえる（kg→g、L・cc→ml など）。{u,mul}、使えない単位は null
 function pantryUnit(u){
@@ -2969,6 +3013,153 @@ function renderAdminPantry(){
 }
 
 let awSaving=false;
+// ★V2.81.0 CD-4：単位の抜けた量。数だけ（「3」「1/3」「1と1/2」「1.5」）と、分母の無い分数（「1/本」）を拾う。適量・少々などは拾わない
+function amtMissingUnit(v){
+  const s=String(v==null?'':v).normalize('NFKC').replace(/\s+/g,'').replace(/\u2044/g,'/').trim();
+  if(!s)return false;
+  if(/^\d+(?:\.\d+)?[〜~～\-ー]\d+(?:\.\d+)?$/.test(s))return true;
+  if(/^(\d+と\d+\/\d+|\d+(?:\.\d+)?(?:\/\d+)?)$/.test(s))return true;
+  if(/^\d+\/(?!\d)/.test(s))return true;
+  return false;
+}
+function weekMissingUnits(menus){
+  const out=[];
+  DAYS.forEach(d=>{
+    const day=menus&&menus[d];
+    if(!day||!day.cooking)return;
+    (day.dishes||[]).forEach(dish=>{
+      const p=getPersonCount(dish.target);
+      (dish.ingredients||[]).forEach(i=>{
+        if(!i||!i.n||!String(i.n).trim())return;
+        const a=i.adj!=null?i.adj:getIngAmount(i,p);
+        if(amtMissingUnit(a))out.push({d,where:String(dish.menu||'').trim()||'主菜',n:String(i.n).trim(),a:String(a)});
+      });
+    });
+    (day.sides||[]).forEach(sd=>{
+      if(!sd||!Array.isArray(sd.ingredients))return;
+      sd.ingredients.forEach(i=>{
+        if(!i||!i.n||!String(i.n).trim())return;
+        if(amtMissingUnit(i.a))out.push({d,where:String(sd.name||'').trim()||(sd.type||'副菜'),n:String(i.n).trim(),a:String(i.a)});
+      });
+    });
+  });
+  return out;
+}
+// ★V2.81.0 CD-1：Claudeに知らせる文。kind='decide'（決定）／'stock'（在庫入力）
+const NOTIFY_URL='https://claude.ai/messages';
+function notifyBuildText(weekKey,kind){
+  const w=DB.weeks&&DB.weeks[weekKey];
+  if(!w||!w.menus)return '';
+  const menus=w.menus;
+  const pad=n=>String(n).padStart(2,'0');
+  const now=new Date();
+  const stamp=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const L=[];
+  L.push(`【献立アプリから】${kind==='stock'?'在庫入力':'献立の決定'}のお知らせ`);
+  L.push(`週: ${getWeekLabel(weekKey)}（週キー ${weekKey}）`);
+  L.push(kind==='stock'?'手配チェックの在庫入力が済みました。下の手配チェックが「未設定」の品のかご入れをお願いします（レジの手前まで。「在庫あり」「手配済み」「家で足りる」の品は入れない）。':'この週の献立を決めました。買い物リストの準備をお願いします。');
+  L.push('');
+  L.push('■ 献立');
+  DAYS.forEach(d=>{
+    const day=menus[d];
+    if(!day||!day.cooking)return;
+    L.push(`【${d}】`);
+    (day.dishes||[]).forEach(dish=>{
+      if(!dish||!String(dish.menu||'').trim())return;
+      const p=getPersonCount(dish.target);
+      L.push(`主菜: ${String(dish.menu).trim()}（${p}人分）`);
+      (dish.ingredients||[]).forEach(i=>{
+        if(!i||!i.n||!String(i.n).trim())return;
+        const a=i.adj!=null?i.adj:getIngAmount(i,p);
+        L.push(`・${String(i.n).trim()}: ${String(a==null?'':a).trim()||'（量なし）'}`);
+      });
+    });
+    (day.sides||[]).forEach(sd=>{
+      if(!sd||!String(sd.name||'').trim())return;
+      L.push(`${sd.type||'副菜'}: ${String(sd.name).trim()}`);
+      (Array.isArray(sd.ingredients)?sd.ingredients:[]).forEach(i=>{
+        if(!i||!i.n||!String(i.n).trim())return;
+        L.push(`・${String(i.n).trim()}: ${String(i.a==null?'':i.a).trim()||'（量なし）'}`);
+      });
+    });
+  });
+  const miss=weekMissingUnits(menus);
+  if(miss.length){
+    L.push('');
+    L.push('■ 単位の抜けた量');
+    miss.forEach(m=>L.push(`・${m.d} ${m.where}: ${m.n}「${m.a}」`));
+  }
+  L.push('');
+  L.push('■ 買い物リスト（品名 ／ 量 ／ 手配チェック ／ 家にある材料）');
+  const shopping=buildShoppingList(menus);
+  const checks=getShopChecks(weekKey);
+  const home=pantryForWeek(weekKey,menus);
+  const ST={stocked:'在庫あり',arranged:'手配済み'};
+  shopping.forEach(cat=>(cat.items||[]).forEach(it=>{
+    const h=home[pantryKey(it.name)];
+    let ht='';
+    if(h){
+      if(h.expired)ht=`家に${h.have}（期限切れ）`;
+      else if(h.mismatch)ht=`家に${h.have}（単位違い）`;
+      else if(h.covered)ht=`家の${h.have}で足りる`;
+      else if(h.buy)ht=`家に${h.have}、あと${h.buy}`;
+      else ht=`家に${h.have}`;
+    }
+    const stt=ST[shopCheckOf(checks,it.id)]||(h&&h.covered?'家で足りる':'未設定');
+    L.push(`・${it.name} ／ ${it.detail||''} ／ ${stt}${ht?' ／ '+ht:''}`);
+  }));
+  L.push('');
+  L.push(`（${APP_VERSION}・${stamp}）`);
+  return L.join('\n');
+}
+// ★V2.81.0 CD-2：内容を見せ、コピーしてから Claude を開く
+async function notifyCopyNow(text){
+  // ★V2.81.0：ChatGPT の流れと同じく、クリップボードを先に試し、だめなら文字を選んでコピーする
+  try{await navigator.clipboard.writeText(text);return true;}catch(e){}
+  try{
+    const ta=document.getElementById('notify-text');
+    if(!ta)return false;
+    ta.removeAttribute('readonly');ta.focus();ta.setSelectionRange(0,ta.value.length);
+    const ok=document.execCommand('copy');
+    ta.setAttribute('readonly','');
+    return ok;
+  }catch(e){return false;}
+}
+function notifyOpen(weekKey,kind){
+  const text=notifyBuildText(weekKey,kind);
+  if(!text){showRatingToast('⚠️ この週の献立が見つかりません');return;}
+  let ov=document.getElementById('app-modal-overlay');
+  if(ov)ov.remove();
+  ov=document.createElement('div');
+  ov.id='app-modal-overlay';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:flex;align-items:center;justify-content:center;padding:16px';
+  ov.innerHTML=`<div style="background:#fff;border-radius:16px;padding:20px;max-width:420px;width:100%;box-shadow:0 8px 32px rgba(0,0,0,.2)">
+    <div style="font-size:16px;font-weight:700;color:var(--navy);margin-bottom:8px">📣 ${kind==='stock'?'在庫入力':'献立の決定'}をClaudeに知らせる</div>
+    <div style="font-size:13px;margin-bottom:8px;line-height:1.6">下の文をコピーしてClaudeを開きます。Claudeの入力欄に貼り付けて送ってください。</div>
+    <textarea id="notify-text" readonly style="width:100%;height:30vh;font-size:12px;border:1px solid var(--gray-l,#ccc);border-radius:8px;padding:8px;box-sizing:border-box"></textarea>
+    <div style="display:flex;gap:10px;margin-top:12px">
+      <button id="notify-close" class="btn-secondary" style="flex:1">閉じる</button>
+      <button id="notify-go" style="flex:2;background:var(--navy);color:#fff;border:none;border-radius:var(--r);padding:12px;font-size:14px;font-weight:700;cursor:pointer">📋 コピーしてClaudeを開く</button>
+    </div>
+  </div>`;
+  document.body.appendChild(ov);
+  document.getElementById('notify-text').value=text;
+  document.getElementById('notify-close').onclick=()=>ov.remove();
+  document.getElementById('notify-go').onclick=async()=>{
+    const btn=document.getElementById('notify-go');
+    if(btn.disabled)return;
+    btn.disabled=true;
+    // 在庫入力の時は、待っている手配チェックをWebへ送ってから開く（Claude 側が古い状態を読まないように）
+    if(kind==='stock'&&_shopPushTimer){
+      clearTimeout(_shopPushTimer);_shopPushTimer=null;
+      _shopPushChain=_shopPushChain.then(()=>pushMenuToGist(true)).catch(()=>{});
+    }
+    const ok=await notifyCopyNow(text);
+    window.open(NOTIFY_URL,'_blank','noopener,noreferrer');
+    if(ok){ov.remove();showRatingToast('📋 コピーしました。Claudeの入力欄に貼り付けて送ってください');}
+    else{btn.disabled=false;showRatingToast('⚠️ 自動でコピーできませんでした。この画面の文を長押しして全部選び、コピーしてください');}
+  };
+}
 function saveAdminWeek(){
   // ★V2.76.0 BY-8：保存中にもう一度押しても、保存と決定の記録を二重に走らせない
   if(awSaving){showRatingToast('⏳ 保存中です。終わるまでお待ちください');return;}
@@ -3018,8 +3209,17 @@ function saveAdminWeek(){
     }else if(ok)showRatingToast('✅ Webに保存しました'+(pantryUsed.length?'（家にある材料から使う分を差し引きました）':''));
     // 失敗時はwriteGist内で理由付きのトーストが既に表示される
     renderAdminShopChecklist();
+    // ★V2.81.0 CD-3：Webへの保存が済んだら、Claudeに知らせる画面を出す（決定の記録に失敗した時は、その知らせを優先して出さない）
+    if(ok&&state.page==='admin-week'&&weekKey>=candThisMonday()&&(!decide||r==='ok'||r==='same'))notifyOpen(weekKey,'decide');
   };
-  const confirmDecision=()=>{if(decide)appConfirm(candDecideMessage(weekKey,menus),doSave);else doSave();};
+  const confirmDecision0=()=>{if(decide)appConfirm(candDecideMessage(weekKey,menus),doSave);else doSave();};
+  // ★V2.81.0 CD-4：単位の抜けた量があれば、一覧で知らせてから保存する
+  const confirmDecision=()=>{
+    const miss=weekMissingUnits(menus);
+    if(!miss.length){confirmDecision0();return;}
+    const rows=miss.slice(0,20).map(m=>`<div>・${esc(m.d)} ${esc(m.where)}：${esc(m.n)}「${esc(m.a)}」</div>`).join('')+(miss.length>20?`<div>ほか${miss.length-20}件</div>`:'');
+    appConfirm(`単位の抜けた量があります。<div style="font-size:13px;font-weight:400;margin-top:8px;max-height:40vh;overflow-y:auto">${rows}</div><div style="font-size:13px;font-weight:400;margin-top:8px">「戻って直す」で編集に戻ります。このままでも保存できます。</div>`,confirmDecision0,null,'このまま保存','戻って直す');
+  };
   if(isNew&&DB.weeks[weekKey]){
     appConfirm(`${weekKey} の献立は既に登録されています。上書きしますか？`,confirmDecision);
     return;
@@ -4462,7 +4662,7 @@ function showRatingToast(msg){
 }
 
 // ===================== APP MODAL (confirm代替) =====================
-function appConfirm(msg,onOk,onCancel){
+function appConfirm(msg,onOk,onCancel,okLabel,cancelLabel){
   let ov=document.getElementById('app-modal-overlay');
   if(ov)ov.remove();
   ov=document.createElement('div');
@@ -4471,8 +4671,8 @@ function appConfirm(msg,onOk,onCancel){
   ov.innerHTML=`<div style="background:#fff;border-radius:16px;padding:24px;max-width:360px;width:100%;box-shadow:0 8px 32px rgba(0,0,0,.2)">
     <div style="font-size:16px;font-weight:700;color:var(--navy);margin-bottom:20px;line-height:1.6">${msg}</div>
     <div style="display:flex;gap:10px">
-      <button id="app-modal-cancel" class="btn-secondary" style="flex:1">キャンセル</button>
-      <button id="app-modal-ok" style="flex:1;background:var(--navy);color:#fff;border:none;border-radius:var(--r);padding:12px;font-size:14px;font-weight:700;cursor:pointer">OK</button>
+      <button id="app-modal-cancel" class="btn-secondary" style="flex:1">${esc(cancelLabel||'キャンセル')}</button>
+      <button id="app-modal-ok" style="flex:1;background:var(--navy);color:#fff;border:none;border-radius:var(--r);padding:12px;font-size:14px;font-weight:700;cursor:pointer">${esc(okLabel||'OK')}</button>
     </div>
   </div>`;
   document.body.appendChild(ov);
@@ -4729,7 +4929,7 @@ function buildRecentShopWeeks(db,shopChecks){
     shopping.forEach(cat=>(cat.items||[]).forEach(it=>{
       if(!usedFromToday(it.days))return;
       const kind=sideNames.has(it.id)?'side':(menuOnly.has(it.id)?'menu':'ingredient');
-      const o={name:it.name,kind,category:cat.category,amount:it.detail||'',days:it.days||[],status:STATUS[checks[it.id]]||'未設定'};
+      const o={name:it.name,kind,category:cat.category,amount:it.detail||'',days:it.days||[],status:STATUS[shopCheckOf(checks,it.id)]||'未設定'};
       const h=homeMap[pantryKey(it.name)];
       if(h)o.home={have:h.have,buy:h.buy,covered:h.covered,unitMismatch:h.mismatch};
       items.push(o);
