@@ -439,12 +439,23 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.81.0（更新日 2026-12-22）
+// 夕食献立管理アプリ V2.82.1（更新日 2026-12-30）
 // 変更内容（3行サマリ）
-//  1. 「📣 Claudeに知らせる」ボタンを追加。週を保存した後と手配チェックから、献立・材料・買い物リスト・手配チェックの状態を文字でコピーし、Claudeの画面を開く
-//  2. 週を保存する時、単位の抜けた量（「3」「1/3」「1/本」など）があれば一覧で知らせ、「戻って直す」か「このまま保存」を選べるようにした
-//  3. 卵・玉子・たまごのように書き方の違う同じ材料を、家にある材料の差し引きと買い物リストで1つの品として扱う
+//  1. アプリを初めて開いた端末で、起動時のエラーにより画面が真っ白になる不具合を直した
+//  2. その端末で再読み込みしても、Webの献立を取り込まず0件のままになる不具合を直した
+//  3. すでに0件のままになっている端末も、開き直せばWebの献立を取り込むようにした
 // 変更履歴（Changelog）
+// V2.82.1（2026-12-30 初めて開いた端末の起動エラーを修正）:
+//  [CF-1] loadData：献立がまだ無い端末で空のデータを作る時は、端末に置くだけにした（saveDataを通すと、準備前の_menuPushChainを使ってエラーで止まり、更新時刻も「今」になってWebの献立より新しい扱いになっていた）
+//  [CF-2] syncFromGist：端末の献立が0週の時は、端末の更新時刻と比べずにWebの献立を取り込む
+// V2.82.0（2026-12-30 イオンが使えない週は原信で手配）:
+//  [CE-1] STORES：お店の表（aeon＝イオンネットスーパー、harashin＝原信ネットスーパー）。openAeon を openStore に変え、その週のお店を開く（品名のコピーは今までどおり）
+//  [CE-2] weekStoreOf(db,weekKey)：その週のお店。手で変えた時刻（storeAt）・保存した候補の時刻（candAt）・端末にある候補の時刻（importedAt）のうち、いちばん新しい物の店を使う。何も無ければイオン
+//  [CE-3] 候補の取り込み：store（"aeon"／"harashin"、省くとイオン）を確かめて残す。週を保存する時に候補の店と時刻（candStore・candAt）を週にも残す
+//  [CE-4] 手配チェックの画面の上に「お店」の欄と切り替えボタンを追加（switchWeekStore）。Webに保存できなかった時は元の店に戻す。決定済みの週は決定も記録し直し、知らせる画面（kind='store'）を出す
+//  [CE-5] storeMismatch：候補を作った店と今の店が違う週は、候補の品もすべて「在庫未確認」として扱う（決定の記録では全曜日が変わった扱いになり、在庫確認からやり直す）
+//  [CE-7] レビュー指摘：お店が変わったら調理のある曜日をすべて変更扱いにする／保存していない編集を切り替えで一緒に保存しない／切り替えの間は週の保存を待たせる／在庫入力を知らせる前に別の端末の変更を確かめる（notifyStockOpen）／週の日付を変えた時のお店の引き継ぎ／新しい候補が届いたら手配チェックのお店の欄も描き直す
+//  [CE-6] notifyBuildText に「お店」の行を追加。menuapp-recent.json の shopWeeks に store・storeName・storeMismatch、候補の決定の記録に decidedStore を追加
 // V2.81.0（2026-12-22 知らせるボタン・単位の確認・材料名の揺れ）:
 //  [CD-1] notifyBuildText(weekKey,kind)：その週の献立（曜日ごとの主菜・副菜・サラダと材料・量）、買い物リスト（手配チェックの状態・家にある材料で足りるか）を文字にする。kind='decide' は決定、'stock' は在庫入力
 //  [CD-2] notifyOpen(weekKey,kind)：内容を見せる画面を開き、「📋 コピーしてClaudeを開く」で文字をコピーしてから Claude（https://claude.ai/messages）を開く。コピーできない時は文字を選んで手でコピーできるよう画面に残す
@@ -722,7 +733,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.81.0';
+const APP_VERSION='V2.82.1';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -1179,7 +1190,9 @@ function loadData(){
     if(d&&d.weeks)return d;
   }catch(e){}
   const s=JSON.parse(JSON.stringify(SEED));
-  saveData(s);return s;
+  // ★V2.82.1 CF-1：空のデータは端末に置くだけにする（更新時刻を付けず、Webへも送らない）
+  try{localStorage.setItem('menuApp_v4',JSON.stringify(s));}catch(e){}
+  return s;
 }
 function saveData(d){
   try{localStorage.setItem('menuApp_v4',JSON.stringify(d));}
@@ -2161,7 +2174,7 @@ function renderAdminShopChecklist(){
   const total=weekData.shopping.reduce((a,c)=>a+c.items.length,0);
   const done=weekData.shopping.reduce((a,c)=>a+c.items.filter(it=>shopCheckOf(savedChecks,it.id)==='arranged'||shopCheckOf(savedChecks,it.id)==='stocked'||(home[pantryKey(it.name)]&&home[pantryKey(it.name)].covered)).length,0);
   const pct=total>0?Math.round(done/total*100):0;
-  let html=`<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:8px">
+  let html=storeBarHtml(k)+`<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:8px">
     <button class="sides-toggle-btn" style="border:1px solid var(--amber);border-radius:8px;padding:6px 14px" onclick="renderAdminShopChecklist()">🔄 リロード</button>
   </div>
   <div style="margin-bottom:16px">
@@ -2180,7 +2193,7 @@ function renderAdminShopChecklist(){
           ${dayLinks?`<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">${dayLinks}</div>`:''}
         </div>
         ${shopBadge(st)}
-        <button class="aeon-btn" style="margin-left:6px" onclick="event.stopPropagation();openAeon('${mn}')">🛒</button>
+        <button class="aeon-btn" style="margin-left:6px;background:${STORES[weekStoreOf(DB,k)].color}" onclick="event.stopPropagation();openStore('${mn}','${jsArg(k)}')">🛒</button>
       </div>`;
     }).join('');
     html+=`<div class="shop-category">
@@ -2191,7 +2204,7 @@ function renderAdminShopChecklist(){
   // ★V2.47.0新設：手配チェックにも他の編集画面と同じ「保存する」ボタンを追加（各タップで自動保存済みだが、明示的な確定操作として）
   html+=`<button class="btn-primary" style="width:100%;margin-top:12px" onclick="saveShopChecklist()">💾 保存する</button>`;
   // ★V2.81.0 CD-3：在庫入力が済んだらClaudeに知らせる
-  html+=`<button class="btn-secondary" style="width:100%;margin-top:8px" onclick="saveShopChecklist();notifyOpen('${jsArg(k)}','stock')">📣 在庫入力をClaudeに知らせる</button>`;
+  html+=`<button class="btn-secondary" style="width:100%;margin-top:8px" onclick="saveShopChecklist();notifyStockOpen('${jsArg(k)}')">📣 在庫入力をClaudeに知らせる</button>`;
   document.getElementById('aw-shop-content').innerHTML=html;
 }
 function saveShopChecklist(){
@@ -3045,7 +3058,8 @@ function weekMissingUnits(menus){
   });
   return out;
 }
-// ★V2.81.0 CD-1：Claudeに知らせる文。kind='decide'（決定）／'stock'（在庫入力）
+// ★V2.81.0 CD-1：Claudeに知らせる文。kind='decide'（決定）／'stock'（在庫入力）／'store'（お店の変更、★V2.82.0 CE-4）
+const NOTIFY_TITLE={decide:'献立の決定',stock:'在庫入力',store:'お店の変更'};
 const NOTIFY_URL='https://claude.ai/messages';
 function notifyBuildText(weekKey,kind){
   const w=DB.weeks&&DB.weeks[weekKey];
@@ -3055,9 +3069,11 @@ function notifyBuildText(weekKey,kind){
   const now=new Date();
   const stamp=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
   const L=[];
-  L.push(`【献立アプリから】${kind==='stock'?'在庫入力':'献立の決定'}のお知らせ`);
+  L.push(`【献立アプリから】${NOTIFY_TITLE[kind]||NOTIFY_TITLE.decide}のお知らせ`);
   L.push(`週: ${getWeekLabel(weekKey)}（週キー ${weekKey}）`);
-  L.push(kind==='stock'?'手配チェックの在庫入力が済みました。下の手配チェックが「未設定」の品のかご入れをお願いします（レジの手前まで。「在庫あり」「手配済み」「家で足りる」の品は入れない）。':'この週の献立を決めました。買い物リストの準備をお願いします。');
+  const st=STORES[weekStoreOf(DB,weekKey)];
+  L.push(`お店: ${st.name}${kind!=='stock'&&storeMismatch(DB,weekKey)?`（候補は${STORES[weekCandStore(DB,weekKey).store].short}の在庫で作成。${st.short}の在庫は未確認）`:''}`);
+  L.push(kind==='store'?`この週のお店を${st.name}に変えました。手配チェックが「未設定」の品の在庫を${st.short}で確かめ直し、買い物リストを作り直してください（かご入れはまだしない）。`:kind==='stock'?'手配チェックの在庫入力が済みました。下の手配チェックが「未設定」の品のかご入れをお願いします（レジの手前まで。「在庫あり」「手配済み」「家で足りる」の品は入れない）。':'この週の献立を決めました。買い物リストの準備をお願いします。');
   L.push('');
   L.push('■ 献立');
   DAYS.forEach(d=>{
@@ -3125,6 +3141,16 @@ async function notifyCopyNow(text){
     return ok;
   }catch(e){return false;}
 }
+// ★V2.82.0 CE-7：在庫入力を知らせる前に、別の端末でお店や献立が変わっていないかを確かめる。変わっていれば古い文を出さない
+async function notifyStockOpen(weekKey){
+  showRatingToast('⏳ Webの内容を確かめています...');
+  await _menuPushChain;
+  const cur=await fetchGistCurrent();
+  const base=localStorage.getItem('menuApp_lastSyncedMenuTs')||'';
+  if(cur===null){candAlert('⚠️ Webの内容を確かめられませんでした。電波を確かめてから、もう一度押してください。');return;}
+  if(cur.menuUpdatedAt&&base&&cur.menuUpdatedAt>base){candAlert('⚠️ 別の端末で献立かお店が変わっています。トップ画面の🔄（最新の献立に同期）を押してから、もう一度お試しください。');return;}
+  if(state.page==='admin-week')notifyOpen(weekKey,'stock');
+}
 function notifyOpen(weekKey,kind){
   const text=notifyBuildText(weekKey,kind);
   if(!text){showRatingToast('⚠️ この週の献立が見つかりません');return;}
@@ -3134,7 +3160,7 @@ function notifyOpen(weekKey,kind){
   ov.id='app-modal-overlay';
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:flex;align-items:center;justify-content:center;padding:16px';
   ov.innerHTML=`<div style="background:#fff;border-radius:16px;padding:20px;max-width:420px;width:100%;box-shadow:0 8px 32px rgba(0,0,0,.2)">
-    <div style="font-size:16px;font-weight:700;color:var(--navy);margin-bottom:8px">📣 ${kind==='stock'?'在庫入力':'献立の決定'}をClaudeに知らせる</div>
+    <div style="font-size:16px;font-weight:700;color:var(--navy);margin-bottom:8px">📣 ${NOTIFY_TITLE[kind]||NOTIFY_TITLE.decide}をClaudeに知らせる</div>
     <div style="font-size:13px;margin-bottom:8px;line-height:1.6">下の文をコピーしてClaudeを開きます。Claudeの入力欄に貼り付けて送ってください。</div>
     <textarea id="notify-text" readonly style="width:100%;height:30vh;font-size:12px;border:1px solid var(--gray-l,#ccc);border-radius:8px;padding:8px;box-sizing:border-box"></textarea>
     <div style="display:flex;gap:10px;margin-top:12px">
@@ -3180,7 +3206,17 @@ function saveAdminWeek(){
     clearTimeout(_pantryPushTimer);_pantryPushTimer=null;
     // ★V2.76.0 BY-8：保存した時点の写しで決定を記録する（通信中に画面を直しても、Webの献立と記録がずれない）
     const snap=JSON.parse(JSON.stringify(menus));
-    DB.weeks[weekKey]={menus,shopping:buildShoppingList(menus),availableFish};
+    // ★V2.82.0 CE-3：お店の記録（手で変えた店と、候補を作った店）を引き継ぐ
+    // 週の日付を変えた時は、移した先に候補があればその店、無ければ元の週の店を使う
+    const moved=state.editingWeekKey&&state.editingWeekKey!==weekKey&&DB.weeks[state.editingWeekKey];
+    const cs=weekCandStore(DB,weekKey);
+    let keepStore=null;
+    if(moved){const st=weekStoreOf(DB,state.editingWeekKey);if(!cs&&st!==STORE_DEFAULT)keepStore={store:st,storeAt:new Date().toISOString()};}
+    else if(DB.weeks[weekKey]&&DB.weeks[weekKey].store)keepStore={store:DB.weeks[weekKey].store,storeAt:DB.weeks[weekKey].storeAt||''};
+    // 編集中の献立とは別の写しを入れる（保存していない編集が、お店の切り替えで一緒に保存されないように）
+    DB.weeks[weekKey]={menus:JSON.parse(JSON.stringify(menus)),shopping:buildShoppingList(menus),availableFish};
+    if(keepStore)Object.assign(DB.weeks[weekKey],keepStore);
+    if(cs){DB.weeks[weekKey].candStore=cs.store;DB.weeks[weekKey].candAt=cs.at;}
     if(state.editingWeekKey&&state.editingWeekKey!==weekKey){
       delete DB.weeks[state.editingWeekKey];
       // ★V2.77.0：週の日付を変えた時は、元の週で差し引いた家の材料を戻す
@@ -4593,11 +4629,100 @@ function renderArchive(){
   document.getElementById('archive-content').innerHTML=html;
 }
 
-// ===================== AEON =====================
-function openAeon(term){
+// ===================== お店（イオン／原信） =====================
+// ★V2.82.0 CE-1：お店の表。ふだんはイオン。使えない週だけ原信にする
+const STORE_DEFAULT='aeon';
+const STORES={
+  aeon:{name:'イオンネットスーパー',short:'イオン',url:'https://shop.aeon.com/netsuper/01050000006100/',color:'#00853e',note:''},
+  harashin:{name:'原信ネットスーパー',short:'原信',url:'https://harashin-net.axial-r.com/super/',color:'#c8000f',
+    note:'スタンダードで注文します。月曜14〜16時の便の締め切りは月曜の朝7時、送料は660円、最低金額は税抜1,200円です。商品を見るにはログインと配達時間帯の選択が必要です。'}
+};
+function storeKey(v){return Object.prototype.hasOwnProperty.call(STORES,v)?v:STORE_DEFAULT;}
+// ★V2.82.0 CE-2：候補を作った店と時刻。端末にある候補と、週に残した記録の新しい方。候補が無い週は null
+function weekCandStore(db,weekKey){
+  const w=(db&&db.weeks&&db.weeks[weekKey])||{};
+  const c=(candLoadLocal().weeks||{})[weekKey];
+  const a=c&&c.cand?{store:storeKey(c.cand.store),at:c.importedAt||''}:null;
+  const b=w.candStore?{store:storeKey(w.candStore),at:w.candAt||''}:null;
+  if(a&&b)return a.at>=b.at?a:b;
+  return a||b;
+}
+function weekStoreOf(db,weekKey){
+  const w=(db&&db.weeks&&db.weeks[weekKey])||{};
+  const c=weekCandStore(db,weekKey);
+  if(w.store&&(!c||(w.storeAt||'')>=c.at))return storeKey(w.store);
+  return c?c.store:STORE_DEFAULT;
+}
+// ★V2.82.0 CE-5：候補を作った店と今の店が違うか（違えば在庫の確認からやり直す）
+function storeMismatch(db,weekKey){
+  const c=weekCandStore(db,weekKey);
+  return !!c&&c.store!==weekStoreOf(db,weekKey);
+}
+function openStore(term,weekKey){
   navigator.clipboard.writeText(term).catch(()=>{});
   showRatingToast('📋 コピー: '+term.slice(0,10));
-  window.open('https://shop.aeon.com/netsuper/01050000006100/','_blank','noopener,noreferrer');
+  window.open(STORES[weekStoreOf(DB,weekKey)].url,'_blank','noopener,noreferrer');
+}
+// ★V2.82.0 CE-4：手配チェックの画面の上に出す「お店」の欄
+function storeBarHtml(weekKey){
+  const cur=weekStoreOf(DB,weekKey),s=STORES[cur];
+  const other=Object.keys(STORES).find(x=>x!==cur);
+  const mis=storeMismatch(DB,weekKey);
+  return `<div class="admin-card" id="store-bar" style="border-left:4px solid ${s.color};margin-bottom:12px">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="flex:1">🏪 お店：${esc(s.name)}</b>
+      <button class="sides-toggle-btn" style="border:1px solid var(--border);border-radius:8px;padding:6px 14px" onclick="switchWeekStore('${jsArg(weekKey)}','${other}')">${esc(STORES[other].short)}に切り替える</button></div>
+    ${s.note?`<div style="font-size:12px;color:var(--gray);margin-top:6px">${esc(s.note)}</div>`:''}
+    ${mis?`<div style="font-size:13px;color:var(--red);font-weight:700;margin-top:6px">候補は${esc(STORES[weekCandStore(DB,weekKey).store].short)}の在庫で作っています。${esc(s.short)}の在庫はまだ確かめていません。</div>`:''}
+  </div>`;
+}
+function switchWeekStore(weekKey,to){
+  if(!DB.weeks[weekKey]||!STORES[to])return;
+  const from=weekStoreOf(DB,weekKey);
+  if(from===to){if(state.page==='admin-week'&&adminWeekTab==='shop')renderAdminShopChecklist();showRatingToast('この週のお店は、もう'+STORES[to].short+'になっています');return;}
+  const blocker=candWriteBlocker();
+  if(blocker){showRatingToast('⚠️ '+blocker);return;}
+  const arranged=Object.values(getShopChecks(weekKey)).filter(v=>v==='arranged').length;
+  appConfirm(`この週のお店を${esc(STORES[to].name)}に変えます。<div style="font-size:13px;font-weight:400;margin-top:8px">在庫はお店ごとに違うため、確かめ直します。<br><b>${esc(STORES[from].short)}で注文を確定した週は変えないでください</b>（二重の注文になります）。${arranged?`<br>「手配済み」の${arranged}品はそのままにします。${esc(STORES[from].short)}のかごに入れただけの品は、印を外してください。`:''}</div>`,
+    ()=>_switchWeekStoreNow(weekKey,to),null,`${STORES[to].short}に変える`,'やめる');
+}
+async function _switchWeekStoreNow(weekKey,to){
+  if(awSaving){showRatingToast('⏳ 保存中です。終わるまでお待ちください');return;}
+  const w=DB.weeks[weekKey];
+  if(!w)return;
+  // 切り替えの間は、週の保存と決定の取り消しを待たせる（決定の記録が2本走って古い内容が残るのを防ぐ）
+  awSaving=true;
+  const old={store:w.store,storeAt:w.storeAt};
+  const back=()=>{
+    const x=DB.weeks[weekKey];
+    if(x)['store','storeAt'].forEach(k=>{if(old[k]===undefined)delete x[k];else x[k]=old[k];});
+    try{localStorage.setItem('menuApp_v4',JSON.stringify(DB));}catch(e){}
+  };
+  let r='';
+  try{
+    w.store=to;w.storeAt=new Date().toISOString();
+    try{localStorage.setItem('menuApp_v4',JSON.stringify(DB));}
+    catch(e){back();candAlert('⚠️ この端末の保存場所がいっぱいのため、お店は変えていません。');return;}
+    showRatingToast('⏳ Webに保存中...');
+    const ok=await pushMenuToGist(true);
+    if(!ok){
+      back();
+      candAlert('⚠️ Webに保存できなかったため、お店は変えていません。電波と同期を確かめてから、もう一度押してください。');
+      return;
+    }
+    localStorage.setItem('menuApp_localUpdatedAt',new Date().toISOString());
+    const wk=candLoadLocal().weeks[weekKey];
+    if(wk&&wk.decidedAt&&candDecisionTarget(weekKey))r=await candRecordDecision(weekKey,JSON.parse(JSON.stringify(DB.weeks[weekKey].menus)));
+  }finally{
+    awSaving=false;
+    if(state.page==='admin-week'&&adminWeekTab==='shop')renderAdminShopChecklist();
+  }
+  if(r&&r!=='ok'&&r!=='same'){
+    candAlert('⚠️ お店は変えましたが、決定の記録に失敗しました（'+(r==='replaced'?'候補が入れ直されていました':esc(r))+'）。「献立」の画面で候補を見直し、「💾 保存する」を押してください。');
+    return;
+  }
+  showRatingToast('✅ お店を'+STORES[to].short+'に変えました');
+  // 別の画面へ移っていたら、知らせる画面は重ねない（手配チェックから知らせられる）
+  if(state.page==='admin-week')notifyOpen(weekKey,'store');
 }
 
 // ===================== RATINGS =====================
@@ -4783,7 +4908,9 @@ async function syncFromGist(){
     if(!file)return;
     const raw=JSON.parse(file.content);
     // ★S-3修正：献立本体は「献立の更新時刻(menuUpdatedAt)」で比較する（評価pushによる巻き戻し防止）
-    const localTs=localStorage.getItem('menuApp_localUpdatedAt')||'';
+    // ★V2.82.1 CF-2：端末の献立が0週の時は比べない（空のデータをWebの献立より優先しない）
+    let localWeeks=0;try{localWeeks=Object.keys((JSON.parse(localStorage.getItem('menuApp_v4')||'null')||{}).weeks||{}).length;}catch(e){}
+    const localTs=localWeeks?(localStorage.getItem('menuApp_localUpdatedAt')||''):'';
     const gistMenuTs=raw.menuUpdatedAt||raw.updatedAt||'';
     if(raw.menuApp_v4&&!(localTs&&gistMenuTs&&localTs>gistMenuTs)){
       // ★V2.2.0修正：settings（パスワード等）も全端末で共通化するため、Gist側の内容をそのまま反映する
@@ -4934,7 +5061,9 @@ function buildRecentShopWeeks(db,shopChecks){
       if(h)o.home={have:h.have,buy:h.buy,covered:h.covered,unitMismatch:h.mismatch};
       items.push(o);
     }));
-    if(items.length)out.push({week:k,items});
+    // ★V2.82.0 CE-6：その週のお店。storeMismatch=true は、候補を作った店と違う（在庫は未確認）
+    const sk=weekStoreOf(db,k);
+    if(items.length)out.push({week:k,store:sk,storeName:STORES[sk].name,storeMismatch:storeMismatch(db,k),items});
   });
   return out;
 }
@@ -4943,7 +5072,7 @@ function _buildRecentSummary(db,weekCount,maxIngs){
   const keys=Object.keys(weeks).sort((a,b)=>a<b?1:-1).slice(0,weekCount);
   return {
     generatedAt:new Date().toISOString(),
-    note:`直近${keys.length}週分の献立サマリー（週キーは月曜日の日付、新しい順）。days=主菜、sides=副菜・サラダ（料理名のみ）。分量は含まない。今週以降の買い物リストと手配チェックの状態はトップのshopWeeks（各品のhome=家にある材料で足りるか）。家にある材料はトップのpantry`,
+    note:`直近${keys.length}週分の献立サマリー（週キーは月曜日の日付、新しい順）。days=主菜、sides=副菜・サラダ（料理名のみ）。分量は含まない。今週以降の買い物リストと手配チェックの状態はトップのshopWeeks（store・storeName=その週に買うお店、各品のhome=家にある材料で足りるか）。家にある材料はトップのpantry`,
     weeks:keys.map(k=>{
       const days={};
       const sides={};
@@ -5146,6 +5275,7 @@ async function candPatch(files){
 function candNormalize(o){
   const S=v=>v==null?'':String(v);
   const T=v=>{v=S(v);if(v==='3人分'||v==='父・兄（2人分）'||v==='母（1人分）')return v;if(/父|兄|2人/.test(v))return '父・兄（2人分）';if(/母|1人/.test(v))return '母（1人分）';return '3人分';};
+  o.store=storeKey(o.store); // ★V2.82.0 CE-3
   Object.keys(o.days).forEach(d=>{
     const day=o.days[d];
     day.mains=day.mains.map(m=>{
@@ -5208,6 +5338,8 @@ function candValidate(o){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(o.week||''))return 'week（月曜の日付 YYYY-MM-DD）がありません';
   if(new Date(o.week+'T00:00:00').getDay()!==1)return `week ${o.week} が月曜日ではありません`;
   if(o.week<candThisMonday())return `week ${o.week} は過去の週です`;
+  // ★V2.82.0 CE-3：在庫を確かめた店。省くとイオン
+  if(o.store!=null&&!Object.prototype.hasOwnProperty.call(STORES,o.store))return 'store は "aeon" か "harashin" にしてください';
   if(!o.days||typeof o.days!=='object')return 'days がありません';
   const keys=Object.keys(o.days);
   if(!keys.length)return 'days が空です';
@@ -5311,7 +5443,7 @@ async function candImport(){
     if(e){candSetResult('error','⚠️ '+e);return;}
     candSaveLocal(cands);
     const n=candDays(o).map(d=>`${d}:主${o.days[d].mains.length}副${o.days[d].sides.length}${candSalads(o.days[d]).length?'サ'+candSalads(o.days[d]).length:''}${o.days[d].mother&&o.days[d].mother.length?'母'+o.days[d].mother.length:''}`).join(' ');
-    candSetResult('ok',`✅ ${o.week}週の候補を取り込みました（${n}）`,{week:o.week,importedAt:now});
+    candSetResult('ok',`✅ ${o.week}週の候補を取り込みました（${o.store===STORE_DEFAULT?'':STORES[o.store].short+'の在庫、'}${n}）`,{week:o.week,importedAt:now});
   }finally{if(btn)btn.disabled=false;}
 }
 
@@ -5327,7 +5459,7 @@ function renderAdminCandBox(){
   weeks.forEach(k=>{
     const w=c.weeks[k];
     const st=w.decidedAt?'決定済み':'未決定';
-    html+=`<button class="btn-primary" style="margin-bottom:8px;background:var(--navy)" onclick="candOpenWeek('${jsArg(k)}')">🗳 候補が届いた週を開く（${esc(getWeekLabel(k))}・${st}）</button>`;
+    html+=`<button class="btn-primary" style="margin-bottom:8px;background:var(--navy)" onclick="candOpenWeek('${jsArg(k)}')">🗳 候補が届いた週を開く（${esc(getWeekLabel(k))}・${st}${storeKey(w.cand.store)===STORE_DEFAULT?'':'・'+STORES[storeKey(w.cand.store)].short}）</button>`;
   });
   html+=`<button class="btn-secondary" style="margin:0 0 16px" onclick="go('admin-cand-import')">📥 候補の取り込み（ノートPC用）</button>`;
   if(localStorage.getItem('menuApp_syncConflict'))html=`<div class="admin-card" style="border-left:4px solid var(--red);font-size:13px">⚠️ この端末の献立とWebの献立が食い違っています（この端末の保存がWebに届いていない可能性があります）。トップ画面の🔄（最新の献立に同期）でWebの内容に合わせてから編集してください。</div>`+html;
@@ -5354,6 +5486,7 @@ async function candRefreshForWeek(){
   // ★V2.76.0 BY-11：候補が変わった時だけ、入力中でなければ描き直す
   if(JSON.stringify(g.cands.weeks||{})===before)return;
   if(state.page==='admin-week'&&adminWeekTab==='menu'&&!awTyping())renderAdminDayContent();
+  else if(state.page==='admin-week'&&adminWeekTab==='shop')renderAdminShopChecklist(); // ★V2.82.0：お店の欄も新しい候補に合わせる
 }
 
 // ---------- 週の編集画面の中で候補から選ぶ（V2.76.0） ----------
@@ -5532,6 +5665,10 @@ function renderAwCandBox(d){
   const sec=(title,open,inner)=>`<details${open?' open':''} style="margin-bottom:8px"><summary style="font-weight:700;cursor:pointer;padding:6px 0">${title}</summary>${inner}</details>`;
   let html=`<div class="sides-card" style="margin-top:12px;border:2px solid var(--navy)"><div class="sides-header">🗳 候補から選ぶ</div><div style="padding:10px 12px">`;
   if(wk.decidedAt)html+=`<div style="font-size:13px;color:var(--green);font-weight:700;margin-bottom:8px">✅ 決定済み（${esc(new Date(wk.decidedAt).toLocaleString('ja-JP'))}）。直して保存すると、変えた曜日だけもう一度進めます。</div>`;
+  // ★V2.82.0 CE-3：どの店の在庫で作った候補か
+  const cst=STORES[weekCandStore(DB,w).store],mis=storeMismatch(DB,w);
+  if(mis)html+=`<div style="font-size:13px;color:var(--red);font-weight:700;margin-bottom:8px">この候補は${esc(cst.short)}の在庫で作っています。今のお店（${esc(STORES[weekStoreOf(DB,w)].short)}）の在庫は、決定の後に確かめます。</div>`;
+  else if(storeKey(c.store)!==STORE_DEFAULT)html+=`<div style="font-size:13px;margin-bottom:8px">🏪 この週は<b>${esc(cst.name)}</b>で買う候補です。</div>`;
   if(!(w>candThisMonday()))html+=`<div style="font-size:13px;color:var(--gray);margin-bottom:8px">今週・過去の週は、保存しても決定として記録しません。</div>`;
   html+=`<div style="font-size:12px;color:var(--gray);margin-bottom:6px">選んだものは下の献立欄に入ります（もう一度押すと外れます）。候補以外は、下の「🎲 ランダム」「📚 プリセット」や手入力でも入れられます（在庫未確認として扱います）。</div>`;
   if(mainSel&&mv)html+=`<div style="font-size:13px;margin-bottom:6px">主菜の量：<b>${esc(candVolNorm(mainSel.vol))}</b> → 量の合う副菜・サラダを上に並べています</div>`;
@@ -5608,7 +5745,7 @@ function awUnchecked(kind,name){
   if(!cday)return '';
   const pool=kind==='dish'?[...(cday.mains||[]).map(x=>x.menu),...(cday.mother||[]).map(x=>x.name)]
     :kind==='サラダ'?candSalads(cday).map(x=>x.name):(cday.sides||[]).map(x=>x.name);
-  return pool.some(n=>candSame(n,name))?'':'<span style="font-size:11px;font-weight:700;color:var(--red);border:1px solid var(--red);border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle">在庫未確認</span>';
+  return pool.some(n=>candSame(n,name))&&!storeMismatch(DB,cw.w)?'':'<span style="font-size:11px;font-weight:700;color:var(--red);border:1px solid var(--red);border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle">在庫未確認</span>';
 }
 
 // ---------- 保存＝決定の記録（V2.76.0） ----------
@@ -5619,13 +5756,14 @@ function candDecisionTarget(w){
   return !!(wk&&wk.cand&&wk.cand.days);
 }
 // 見回り（ノートPC）が読む決定の内容。候補に無い品には unchecked:true を付ける
-function candDecidedMenus(c,menus){
+function candDecidedMenus(c,menus,mismatch){
+  // ★V2.82.0 CE-5：mismatch=true（候補を作った店と今の店が違う）の時は、すべて在庫未確認にする
   const out={};
   candDays(c).forEach(d=>{
     const md=menus[d]||{cooking:false,dishes:[],sides:[]};
     const cday=c.days[d];
     const dishPool=[...(cday.mains||[]).map(x=>x.menu),...(cday.mother||[]).map(x=>x.name)];
-    const inPool=(pool,n)=>pool.some(x=>candSame(x,n));
+    const inPool=(pool,n)=>!mismatch&&pool.some(x=>candSame(x,n));
     const cook=!!md.cooking;
     out[d]={
       cooking:cook,
@@ -5648,9 +5786,11 @@ function candDecidedMenus(c,menus){
   });
   return out;
 }
-function candChangedFrom(wk,dm){
+function candChangedFrom(wk,dm,w){
   const days=Object.keys(dm);
   if(!wk.decidedAt)return days;
+  // ★V2.82.0 CE-7：決定した時とお店が違えば、調理のある曜日はすべて変わった扱いにする（在庫を新しいお店で確かめ直すため）
+  if(storeKey(wk.decidedStore)!==weekStoreOf(DB,w)){const cook=days.filter(d=>dm[d].cooking);if(cook.length)return cook;}
   const prev=wk.decidedMenus||{};
   // ★V2.76.0 BY-9：V2.75で記録した決定（cooking が無い形）とは、料理名と副菜・サラダ名だけで比べる（形の違いで全曜日が変わった扱いにならないように）
   const legacy=Object.values(prev).some(x=>x&&x.cooking===undefined);
@@ -5660,8 +5800,8 @@ function candChangedFrom(wk,dm){
 // 保存前の確認の文面
 function candDecideMessage(w,menus){
   const wk=candLoadLocal().weeks[w];
-  const dm=candDecidedMenus(wk.cand,menus);
-  const changed=candChangedFrom(wk,dm);
+  const dm=candDecidedMenus(wk.cand,menus,storeMismatch(DB,w));
+  const changed=candChangedFrom(wk,dm,w);
   if(!changed.length)return `${esc(getWeekLabel(w))}を保存します。<div style="font-size:13px;font-weight:400;margin-top:8px">前回の決定から変わった曜日は無いため、決定の記録はそのままです。</div>`;
   const u=x=>x.unchecked?'<span style="color:var(--red)">（在庫未確認）</span>':'';
   const lines=changed.map(d=>{
@@ -5681,8 +5821,8 @@ async function candRecordDecision(w,menus){
   // ★V2.76.0 BY-10：画面を開いた後にノートPCが候補を入れ直していたら、記録しない（見ていない候補を基準にしない）
   const lw=candLoadLocal().weeks[w];
   if(!lw||lw.importedAt!==wk.importedAt){candSaveLocal(cands);return 'replaced';}
-  const dm=candDecidedMenus(c,menus);
-  const changed=candChangedFrom(wk,dm);
+  const dm=candDecidedMenus(c,menus,storeMismatch(DB,w));
+  const changed=candChangedFrom(wk,dm,w);
   if(!changed.length){candSaveLocal(cands);return 'same';}
   const now=new Date().toISOString();
   const picks={};
@@ -5690,6 +5830,7 @@ async function candRecordDecision(w,menus){
   wk.decidedAt=now;
   wk.decidedPicks=picks;
   wk.decidedMenus=dm;
+  wk.decidedStore=weekStoreOf(DB,w); // ★V2.82.0 CE-6
   wk.changedDays=changed;
   cands.lastDecision={week:w,decidedAt:now,changedDays:changed};
   cands.updatedAt=now;
@@ -5700,13 +5841,14 @@ async function candRecordDecision(w,menus){
 }
 function candAlert(msg){appConfirm(msg,()=>{});}
 function candUndoDecision(w){
+  if(awSaving){showRatingToast('⏳ 保存中です。終わるまでお待ちください');return;}
   appConfirm('決定の記録を取り消します。週の献立はそのまま残ります。取り消すと、ノートPCが候補を入れ直せるようになります。',async()=>{
     const blocker=candWriteBlocker();
     if(blocker){showRatingToast('⚠️ '+blocker);return;}
     const g=await candFetchGist();
     if(!g||!g.cands||!g.cands.weeks||!g.cands.weeks[w]){showRatingToast('⚠️ Webの候補を読めませんでした');return;}
     const wk=g.cands.weeks[w];
-    delete wk.decidedAt;delete wk.changedDays;delete wk.decidedPicks;delete wk.decidedMenus;
+    delete wk.decidedAt;delete wk.changedDays;delete wk.decidedPicks;delete wk.decidedMenus;delete wk.decidedStore;
     if(g.cands.lastDecision&&g.cands.lastDecision.week===w)delete g.cands.lastDecision;
     g.cands.updatedAt=new Date().toISOString();
     const e=await candPatch({[CAND_FILE]:{content:JSON.stringify(g.cands)}});
