@@ -439,12 +439,15 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 </div>
 <script>
 // =====================================================
-// 夕食献立管理アプリ V2.82.0（更新日 2026-12-30）
+// 夕食献立管理アプリ V2.82.1（更新日 2026-12-30）
 // 変更内容（3行サマリ）
-//  1. 買い物のお店を週ごとに持てるようにした。ふだんはイオンネットスーパー、使えない週だけ原信ネットスーパーにする（次の週は自動でイオンに戻る）
-//  2. 候補の取り込みデータに店の印（store）を付けられるようにし、原信の在庫で作った候補を取り込むと、その週のお店が原信になる
-//  3. 手配チェックの画面でお店を切り替えられるようにした。🛒ボタンの行き先・知らせる文・Webの軽量データの店名も、その週のお店に合わせる
+//  1. アプリを初めて開いた端末で、起動時のエラーにより画面が真っ白になる不具合を直した
+//  2. その端末で再読み込みしても、Webの献立を取り込まず0件のままになる不具合を直した
+//  3. すでに0件のままになっている端末も、開き直せばWebの献立を取り込むようにした
 // 変更履歴（Changelog）
+// V2.82.1（2026-12-30 初めて開いた端末の起動エラーを修正）:
+//  [CF-1] loadData：献立がまだ無い端末で空のデータを作る時は、端末に置くだけにした（saveDataを通すと、準備前の_menuPushChainを使ってエラーで止まり、更新時刻も「今」になってWebの献立より新しい扱いになっていた）
+//  [CF-2] syncFromGist：端末の献立が0週の時は、端末の更新時刻と比べずにWebの献立を取り込む
 // V2.82.0（2026-12-30 イオンが使えない週は原信で手配）:
 //  [CE-1] STORES：お店の表（aeon＝イオンネットスーパー、harashin＝原信ネットスーパー）。openAeon を openStore に変え、その週のお店を開く（品名のコピーは今までどおり）
 //  [CE-2] weekStoreOf(db,weekKey)：その週のお店。手で変えた時刻（storeAt）・保存した候補の時刻（candAt）・端末にある候補の時刻（importedAt）のうち、いちばん新しい物の店を使う。何も無ければイオン
@@ -730,7 +733,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kak
 //  [A-3] バックアップをversion:2へ拡張（評価・投票履歴・プリセット編集・手配チェックを含む／v1も復元可）
 //  [A-4] scaleAmount()のeval()を除去し分数演算(split)に置換
 // =====================================================
-const APP_VERSION='V2.82.0';
+const APP_VERSION='V2.82.1';
 // ===================== SEED DATA =====================
 // ===================== PRESET DISHES =====================
 const PRESET_DISHES=[
@@ -1187,7 +1190,9 @@ function loadData(){
     if(d&&d.weeks)return d;
   }catch(e){}
   const s=JSON.parse(JSON.stringify(SEED));
-  saveData(s);return s;
+  // ★V2.82.1 CF-1：空のデータは端末に置くだけにする（更新時刻を付けず、Webへも送らない）
+  try{localStorage.setItem('menuApp_v4',JSON.stringify(s));}catch(e){}
+  return s;
 }
 function saveData(d){
   try{localStorage.setItem('menuApp_v4',JSON.stringify(d));}
@@ -4903,7 +4908,9 @@ async function syncFromGist(){
     if(!file)return;
     const raw=JSON.parse(file.content);
     // ★S-3修正：献立本体は「献立の更新時刻(menuUpdatedAt)」で比較する（評価pushによる巻き戻し防止）
-    const localTs=localStorage.getItem('menuApp_localUpdatedAt')||'';
+    // ★V2.82.1 CF-2：端末の献立が0週の時は比べない（空のデータをWebの献立より優先しない）
+    let localWeeks=0;try{localWeeks=Object.keys((JSON.parse(localStorage.getItem('menuApp_v4')||'null')||{}).weeks||{}).length;}catch(e){}
+    const localTs=localWeeks?(localStorage.getItem('menuApp_localUpdatedAt')||''):'';
     const gistMenuTs=raw.menuUpdatedAt||raw.updatedAt||'';
     if(raw.menuApp_v4&&!(localTs&&gistMenuTs&&localTs>gistMenuTs)){
       // ★V2.2.0修正：settings（パスワード等）も全端末で共通化するため、Gist側の内容をそのまま反映する
